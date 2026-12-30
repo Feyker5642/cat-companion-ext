@@ -23,74 +23,34 @@ import {
   drawYarn,
   isCatInsideBoxLayer,
 } from "./renderer.js";
-import { createPawPadStage, drawGlassHighFive } from "./pawPad.js";
+import { createPawPadStage, drawGlassHighFive, ensurePawAssetsLoaded } from "./pawPad.js";
+import {
+  CONTEXT_MENU_MODES,
+  DEFAULT_CONTEXT_MENU_MODE,
+  DEFAULT_HIDDEN_DOMAINS,
+  OVERLAY_Z_INDEX,
+  SCALE_MAX,
+  SCALE_MIN,
+  clampCompanionScale,
+  extractHostname,
+  normalizeContextMenuMode,
+  shouldAutoHideForHost,
+  shouldTriggerContextMenu,
+} from "./runtimeConfig.js";
 
-export const OVERLAY_Z_INDEX = 2147483640;
-export const SCALE_MIN = 0.65;
-export const SCALE_MAX = 1.35;
-
-export const CONTEXT_MENU_MODES = ["cat_or_alt", "page"];
-export const DEFAULT_CONTEXT_MENU_MODE = "cat_or_alt";
-
-export const DEFAULT_HIDDEN_DOMAINS = [
-  "meet.google.com",
-  "teams.microsoft.com",
-  "teams.live.com",
-  "zoom.us",
-  "app.zoom.us",
-  "webex.com",
-];
-
-// 從任意 URL 或主機字串正規化出小寫 hostname（純函式，Node 單元測試零 DOM 可直接測）
-export function extractHostname(hostOrUrl) {
-  const raw = String(hostOrUrl ?? "").trim().toLowerCase();
-  if (!raw) return "";
-  try {
-    const withScheme = raw.includes("://") ? raw : `https://${raw}`;
-    return new URL(withScheme).hostname.toLowerCase();
-  } catch {
-    return raw.split("/")[0].split(":")[0];
-  }
-}
-
-// 視訊會議與敏感網域自動隱身偵測：精準比對主網域或子網域（避免誤傷 google.com 或 myzoom.us）
-export function shouldAutoHideForHost(hostOrUrl, extraDomains = [], hiddenDomains = DEFAULT_HIDDEN_DOMAINS) {
-  const host = extractHostname(hostOrUrl);
-  if (!host) return false;
-  const list = [...hiddenDomains, ...(Array.isArray(extraDomains) ? extraDomains : [])]
-    .map((d) => extractHostname(d))
-    .filter(Boolean);
-  for (const domain of list) {
-    if (host === domain || host.endsWith(`.${domain}`)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function clampCompanionScale(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 1;
-  return Math.max(SCALE_MIN, Math.min(SCALE_MAX, Number(n.toFixed(2))));
-}
-
-export function normalizeContextMenuMode(mode) {
-  return mode === "page" ? "page" : DEFAULT_CONTEXT_MENU_MODE;
-}
-
-// 右鍵伸爪互動選單觸發判定（純函式）：確保擴充版預設不搶工作右鍵、網頁版與 Shift+右鍵皆可保留原生選單
-export function shouldTriggerContextMenu({
-  mode = DEFAULT_CONTEXT_MENU_MODE,
-  shiftKey = false,
-  altKey = false,
-  hitTarget = false,
-  isEditable = false,
-} = {}) {
-  if (isEditable || shiftKey) return false;
-  const safeMode = normalizeContextMenuMode(mode);
-  if (safeMode === "page") return true;
-  return Boolean(hitTarget || altKey);
-}
+export {
+  CONTEXT_MENU_MODES,
+  DEFAULT_CONTEXT_MENU_MODE,
+  DEFAULT_HIDDEN_DOMAINS,
+  OVERLAY_Z_INDEX,
+  SCALE_MAX,
+  SCALE_MIN,
+  clampCompanionScale,
+  extractHostname,
+  normalizeContextMenuMode,
+  shouldAutoHideForHost,
+  shouldTriggerContextMenu,
+};
 
 // Shadow DOM 內建極簡線條圖示（零外部依賴、100% 離線）
 const MENU_ICON_PATHS = {
@@ -304,19 +264,22 @@ export function createCompanionOverlay(options = {}) {
     const stage = ensurePawStage();
     const r = stage.openAt(anchorX, anchorY);
     if (!r) return false;
-    // 計算零遮擋活貓站位：優先站於毛玻璃肉掌舞台左側面向舞台；左側空間不足改站右側
-    const padGap = Math.round(74 * appearance.scale);
-    const canLeft = r.left >= padGap + 56;
+    // 無邊框透明肉掌：讓 18 骨活貓緊貼透明貓掌左側手腕邊緣坐定（不再遠遠縮在卡片外！）
+    // 透明畫布 320px 內毛腕左緣約於 r.left + 72，故站於 r.left + 12（依體型微調）剛好與手腕親密貼齊零重疊！
+    const leftWristX = r.left + 72;
+    const rightWristX = r.left + r.width - 72;
+    const snugGap = Math.round(58 * appearance.scale);
+    const canLeft = leftWristX - snugGap >= 58;
     const standX = canLeft
-      ? r.left - padGap
-      : Math.min(window.innerWidth - 62, r.left + r.width + padGap);
-    const standY = Math.min(window.innerHeight - 24, Math.max(118, r.top + r.height - 26));
+      ? leftWristX - snugGap
+      : Math.min(window.innerWidth - 58, rightWristX + snugGap);
+    const standY = Math.min(window.innerHeight - 16, Math.max(118, r.top + r.height - 20));
     cat.pointer.active = false;
     triggerAction(cat, "pawSyncStart", {
       standX,
       standY,
       stageX: r.left + r.width * 0.5,
-      stageY: r.top + r.height * 0.5,
+      stageY: r.top + r.height * 0.48,
     });
     return true;
   };
@@ -859,6 +822,7 @@ export function createCompanionOverlay(options = {}) {
       cat.targetYaw = Math.PI * 0.68;
 
       mounted = true;
+      ensurePawAssetsLoaded().catch(() => {});
       syncSize();
 
       window.addEventListener("resize", syncSize, { passive: true });

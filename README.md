@@ -3,17 +3,17 @@
 零外部依賴、純離線 Canvas 2D 的 18 骨瀏覽器活貓伴侶擴充功能（Chrome / Edge Manifest V3）與免安裝網頁塗裝工坊。預設主角為藍灰短腿曼赤肯「傑利」，可自由切換 8 款真實斑紋花色、標準腿／曼赤肯短腿體型、5 種毛質紋理，並在專業四視圖 2D 塗裝工作室親手畫出專屬貓咪。
 
 - **線上免安裝試玩（GitHub Pages）**：https://feyker5642.github.io/cat-companion-ext/
-- **下載最新版擴充包（v1.3.0 Release）**：https://github.com/Feyker5642/cat-companion-ext/releases/latest
+- **下載最新版擴充包（v1.4.0 Release）**：https://github.com/Feyker5642/cat-companion-ext/releases/latest
 - **公開隱私權聲明（零連網／零資料收集）**：https://feyker5642.github.io/cat-companion-ext/privacy.html
 
 ## 主要特色
 
-- **高肉感軟 Q 貓肉掌互動 ＋ 活貓即時同步反應（v1.3.0 新功能）**：
-  - 純 Canvas 2D 多點可變形曲線（16 控制點大掌墊＋4 顆 12 控制點趾豆）二階彈簧物理，實現游標預接觸磁性隆起、按壓局部凹陷＋體積守恆側邊鼓脹、拖曳揉捏剪切與欠阻尼果凍 Q 彈回震，搭配次表面暖紅充血與動態高光。
-  - 依 8 款花色（與自訂 2D 塗裝）呈現真實肉球色（櫻花粉、煙燻梅粉、三花／賓士粉黑混色花豆、豆沙玫瑰、黑巧摩卡）與長毛細柔趾間毛。
-  - 支援輕掃四趾「肉球開花（Spready Toes ±18°）」與單顆長按 >1.35 秒先微顫警告後亮出可愛圓頭小指甲（鬆手立刻收爪），內建預設靜音之純 Web Audio 合成柔音（0 外部音檔）。
-  - 開啟時 18 骨活貓會立刻跑到肉掌旁側坐定，即時同步追蹤游標、幸福瞇眼臉紅呼嚕微震、開花光環或亮爪斜眼微抖抗議。
-- **貼玻璃壓扁擊掌 ＋ 淡霧掌印（v1.3.0 新功能）**：雙擊活貓或點選「擊掌」，貓咪跳起把同花色肉掌壓扁貼在螢幕玻璃上（0.55 秒），收回後留下 1.2 秒淡霧水氣掌印自然消散。
+- **照片級去背透明貓肉掌 × 8 花色立體換色 × 14×14 彈性網格軟 Q 揉捏（v1.4.0 全新升級）**：
+  - 採用 900×900 Closed-Form Matting 細毛級去背與背景暖奶油溢色解混（Color Decontamination），切出中性立體白毛（`furLayer`）、5 顆獨立肉球微顆粒明暗遮罩（`beanLayers`）與細毛壓邊（`furOverhang`），徹底移除白底卡片，在深色（`#181B22`）與純白（`#FFFFFF`）網頁上皆 0 奶油邊暈、手腕底部自然絨毛羽化透明浮現。
+  - 8 款花色＋自訂 2D 塗裝立體光影換色（離屏 Canvas LRU 快取零效能損耗）：保留真實細毛絲與水蜜桃微顆粒，黑貓絲絨毛尖透出銀藍光澤絕不死黑，三花／賓士具真實粉黑混色花豆與大掌墊自然色素斑，暹羅由奶白腕部向指尖漸層可可重點色，自訂 2D 塗裝動態取樣同步染色。
+  - 純 Canvas 2D `14×14` 彈性彈簧質點網格＋預乘 Alpha 逆向雙線性像素變形（0 網格裂線、0 半透明重疊線、60fps 零 WebGL）：游標靠近預膨脹、按壓局部深陷＋體積守恆外鼓與次表面透紅、按住拖曳黏滯揉捏與鬆手欠阻尼果凍回彈、輕掃 4 趾「肉球開花（±17°）」、長按 >1.35 秒微顫後從 4 趾毛縫平滑探出半透明象牙粉微彎小貓爪尖（鬆手即收）；內建預設靜音之純 Web Audio 柔音。
+  - 開啟時 18 骨活貓直接緊貼透明貓掌左側手腕邊緣坐定，即時同步視線追蹤、揉捏瞇眼臉紅＋`♡` 呼嚕微震、開花快樂搖尾與亮爪壓耳微炸毛＋`!`。
+- **照片級貼玻璃壓扁擊掌 ＋ 淡霧掌印**：雙擊活貓或點選「擊掌」，貓咪跳起把同花色去背真實肉掌壓扁貼在螢幕玻璃上（0.55 秒），收回後留下 1.2 秒淡霧水氣掌印自然消散。
 - **8 款真實斑紋花色與真環繞 3D 配件**：藍灰傑利、橘白虎斑、三花貓、賓士貓、美短銀虎斑、暹羅重點色、宇宙黑貓、奶油白貓；配件包含小領結、酷墨鏡、土星環與前後雙層真環繞 3D 圍巾（自然貼頸下垂、側面零橫凸）。
 - **曼赤肯短腿即時切換**：四肢骨長精準縮至標準腿 `0.52×`、胸腹微圓潤、小碎跑步頻加速 `1.35×`，站／走／跑／坐／趴／伸懶腰四爪穩貼地線。
 - **左 2D 四視圖 ＋ 右 360° 互動塗裝工作室**：
@@ -31,7 +31,7 @@
 
 ## Chrome / Edge 安裝方式（3 步驟）
 
-1. **下載並解壓擴充包**：前往 [GitHub Releases](https://github.com/Feyker5642/cat-companion-ext/releases/latest) 或[線上試玩頁底部下載按鈕](https://feyker5642.github.io/cat-companion-ext/)取得 `cat-companion-ext-v1.3.0.zip`，解壓縮到任意本機資料夾（根目錄即包含 `manifest.json`；本機開發亦可直接使用 `dist/extension/`）。
+1. **下載並解壓擴充包**：前往 [GitHub Releases](https://github.com/Feyker5642/cat-companion-ext/releases/latest) 或[線上試玩頁底部下載按鈕](https://feyker5642.github.io/cat-companion-ext/)取得 `cat-companion-ext-v1.4.0.zip`，解壓縮到任意本機資料夾（根目錄即包含 `manifest.json`；本機開發亦可直接使用 `dist/extension/`）。
 2. **開啟擴充功能管理頁**：在 Chrome 位址列輸入 `chrome://extensions`（Edge 輸入 `edge://extensions`），並開啟右上角「開發人員模式」。
 3. **載入未封裝項目**：點擊「載入未封裝項目」，選擇第 1 步的資料夾即可完成安裝；點擊瀏覽器工具列的傑利圖示可開關活貓、換花色、丟玩具或開啟完整塗裝工作室。
 
@@ -52,7 +52,7 @@
 # 重新打包 Chrome/Edge 擴充（dist/extension/）、網頁版（dist/web/）與商店包 ZIP
 npm run build
 
-# 執行核心 18 骨引擎、真環繞圍巾、軟 Q 貓肉掌物理、塗裝、右鍵守衛與會議網域單元測試（23 項）
+# 執行核心 18 骨引擎、真環繞圍巾、照片級貓肉掌三層素材與 14×14 彈性網格、塗裝、右鍵守衛與會議網域單元測試（25 項）
 npm test
 
 # 執行 MV3 合規、CSP／零外部請求掃描、ZIP 無損解壓與儲存層測試（6 項）
@@ -63,7 +63,7 @@ npm run test:ext
 
 ```text
 src/
-  core/        # 18 骨動作 clips、曼赤肯投影 rig、8 花色 coats、5 材質 materials、四視圖塗裝 paintSystem、軟 Q 貓肉掌 pawPad / pawAudio、著色器 renderer、網頁浮層 companionRuntime
+  core/        # 18 骨動作 clips、曼赤肯投影 rig、8 花色 coats、5 材質 materials、四視圖塗裝 paintSystem、照片級去背貓肉掌 pawAssets / pawRecolor / pawMeshWarp / pawPad / pawAudio、著色器 renderer、網頁浮層 companionRuntime / runtimeConfig
   shared/      # Chrome storage.local 與網頁 localStorage 統一儲存層 storageAdapter
   studio/      # 2D 畫布、360° 互動舞台、2D 調色盤與共用塗裝工作室主控
   extension/   # Manifest V3 manifest.json、content.js、336px popup 與獨立工作室頁
@@ -75,18 +75,20 @@ tools/
   capture_qa.mjs      # Playwright 真實 Chromium 視覺與互動驗收腳本
   capture_qa_v11.mjs  # v1.1.0 9 張高清視覺實拍驗收腳本
   capture_qa_v12.mjs  # v1.2.0 全配件×角度、耳型×3字毛線條、右鍵伸爪選單與回歸實拍驗收腳本
+  build_paw_assets.py # 900×900 Closed-Form Matting 細毛去背解混與三層肉球素材生成器
   capture_qa_v13.mjs  # v1.3.0 真環繞圍巾、軟 Q 貓肉掌×活貓同步、貼玻璃擊掌與極簡選單實拍驗收腳本
+  capture_qa_v14.mjs  # v1.4.0 照片級去背 8 花色深淺底、14×14 網格 5 狀態、無邊框透明浮現與回歸實拍驗收腳本
 tests/
   core.test.mjs          # 核心物理、真環繞圍巾、貓肉掌物理、眼型、毛長、塗裝與隱身邏輯單元測試
   build_and_ext.test.mjs # 建置產物、MV3 權限、CSP 與 ZIP 驗證測試
 store_assets/
   STORE_SUBMIT_GUIDE.md  # Edge / Chrome 雙語上架照貼指南與 3 分鐘提審教學
-  cat-companion-ext-v1.3.0.zip # 商店直接上傳用封裝包
+  cat-companion-ext-v1.4.0.zip # 商店直接上傳用封裝包
   *.png                  # 4 張 1280×800 截圖、440×280 宣傳磚、300×300 Edge Logo、128×128 Icon
 dist/
   extension/                 # 可直接載入 Chrome / Edge 的已建置擴充
   web/                       # 可直接部署 GitHub Pages 的靜態網頁試玩版（含 privacy.html 與 downloads/）
-  cat-companion-ext-v1.3.0.zip # 商店／分享用標準封裝 ZIP
+  cat-companion-ext-v1.4.0.zip # 商店／分享用標準封裝 ZIP
 ```
 
 ## 授權

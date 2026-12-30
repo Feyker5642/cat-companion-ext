@@ -3,7 +3,7 @@
 // 關鍵數值：免 tabs 權限，以 chrome.storage.local 同步設定與派送玩具指令。
 
 import { COATS, COAT_LIST, FACE_STYLE_LIST, FACE_STYLE_META } from "../core/coats.js";
-import { DEFAULT_HIDDEN_DOMAINS, extractHostname } from "../core/companionRuntime.js";
+import { DEFAULT_HIDDEN_DOMAINS, extractHostname } from "../core/runtimeConfig.js";
 import { PaintDocument } from "../core/paintSystem.js";
 import { projectPose } from "../core/rig.js";
 import { drawCosmicCat } from "../core/renderer.js";

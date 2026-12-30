@@ -5092,6 +5092,1483 @@ __exp["PaintDocument"] = PaintDocument;
 __exp["drawTemplateOverlay"] = drawTemplateOverlay;
 
 },
+"src/core/runtimeConfig.js": function (__exp, __req) {
+// 管什麼：浮層共通純設定常數與網域／縮放／右鍵守衛純函式（零 DOM、零圖層素材依賴，供 popup／studio／storageAdapter 輕量共用）。
+// 誰呼叫：companionRuntime.js、storageAdapter.js、popup.js 與 tests/core.test.mjs。
+// 關鍵數值：SCALE_MIN/MAX（0.65–1.35）、DEFAULT_CONTEXT_MENU_MODE（cat_or_alt）、DEFAULT_HIDDEN_DOMAINS（Meet/Teams/Zoom/Webex）。
+
+const OVERLAY_Z_INDEX = 2147483640;
+const SCALE_MIN = 0.65;
+const SCALE_MAX = 1.35;
+
+const CONTEXT_MENU_MODES = ["cat_or_alt", "page"];
+const DEFAULT_CONTEXT_MENU_MODE = "cat_or_alt";
+
+const DEFAULT_HIDDEN_DOMAINS = [
+  "meet.google.com",
+  "teams.microsoft.com",
+  "teams.live.com",
+  "zoom.us",
+  "app.zoom.us",
+  "webex.com",
+];
+
+// 從任意 URL 或主機字串正規化出小寫 hostname（純函式，Node 單元測試零 DOM 可直接測）
+function extractHostname(hostOrUrl) {
+  const raw = String(hostOrUrl ?? "").trim().toLowerCase();
+  if (!raw) return "";
+  try {
+    const withScheme = raw.includes("://") ? raw : `https://${raw}`;
+    return new URL(withScheme).hostname.toLowerCase();
+  } catch {
+    return raw.split("/")[0].split(":")[0];
+  }
+}
+
+// 視訊會議與敏感網域自動隱身偵測：精準比對主網域或子網域（避免誤傷 google.com 或 myzoom.us）
+function shouldAutoHideForHost(hostOrUrl, extraDomains = [], hiddenDomains = DEFAULT_HIDDEN_DOMAINS) {
+  const host = extractHostname(hostOrUrl);
+  if (!host) return false;
+  const list = [...hiddenDomains, ...(Array.isArray(extraDomains) ? extraDomains : [])]
+    .map((d) => extractHostname(d))
+    .filter(Boolean);
+  for (const domain of list) {
+    if (host === domain || host.endsWith(`.${domain}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function clampCompanionScale(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(SCALE_MIN, Math.min(SCALE_MAX, Number(n.toFixed(2))));
+}
+
+function normalizeContextMenuMode(mode) {
+  return mode === "page" ? "page" : DEFAULT_CONTEXT_MENU_MODE;
+}
+
+// 右鍵伸爪互動選單觸發判定（純函式）：確保擴充版預設不搶工作右鍵、網頁版與 Shift+右鍵皆可保留原生選單
+function shouldTriggerContextMenu({
+  mode = DEFAULT_CONTEXT_MENU_MODE,
+  shiftKey = false,
+  altKey = false,
+  hitTarget = false,
+  isEditable = false,
+} = {}) {
+  if (isEditable || shiftKey) return false;
+  const safeMode = normalizeContextMenuMode(mode);
+  if (safeMode === "page") return true;
+  return Boolean(hitTarget || altKey);
+}
+
+__exp["OVERLAY_Z_INDEX"] = OVERLAY_Z_INDEX;
+__exp["SCALE_MIN"] = SCALE_MIN;
+__exp["SCALE_MAX"] = SCALE_MAX;
+__exp["CONTEXT_MENU_MODES"] = CONTEXT_MENU_MODES;
+__exp["DEFAULT_CONTEXT_MENU_MODE"] = DEFAULT_CONTEXT_MENU_MODE;
+__exp["DEFAULT_HIDDEN_DOMAINS"] = DEFAULT_HIDDEN_DOMAINS;
+__exp["extractHostname"] = extractHostname;
+__exp["shouldAutoHideForHost"] = shouldAutoHideForHost;
+__exp["clampCompanionScale"] = clampCompanionScale;
+__exp["normalizeContextMenuMode"] = normalizeContextMenuMode;
+__exp["shouldTriggerContextMenu"] = shouldTriggerContextMenu;
+
+},
+"src/shared/storageAdapter.js": function (__exp, __req) {
+// 管什麼：跨環境統一本機儲存層（擴充走 chrome.storage.local 跨分頁即時同步，網頁版走 localStorage＋同頁事件匯流排）。
+// 誰呼叫：popup.js、content.js、studioApp.js、webApp.js 與自動化測試。
+// 關鍵數值：MAX_SLOTS（6 個自訂貓咪槽位）、STORAGE_KEY / COMMAND_KEY（免 tabs 權限派送玩具指令）。
+
+const { createDefaultAppearance, normalizeAppearance } = __req("src/core/coats.js");
+const { DEFAULT_CONTEXT_MENU_MODE, clampCompanionScale, extractHostname, normalizeContextMenuMode } = __req("src/core/runtimeConfig.js");
+
+const STORAGE_KEY = "cat_companion_state_v1";
+const COMMAND_KEY = "cat_companion_cmd_v1";
+const MAX_SLOTS = 6;
+const DEFAULT_CAT_NAME = "傑利";
+
+const STATE_EVENT_NAME = "cat-companion:state-changed";
+const CMD_EVENT_NAME = "cat-companion:toy-command";
+let slotSeq = 0;
+
+function hasChromeStorage() {
+  return typeof chrome !== "undefined" && Boolean(chrome?.storage?.local);
+}
+
+function sanitizeName(raw, fallback = DEFAULT_CAT_NAME) {
+  const s = String(raw ?? "").trim().slice(0, 20);
+  return s || fallback;
+}
+
+function normalizeHiddenDomains(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const host = extractHostname(item);
+    if (host && !seen.has(host)) {
+      seen.add(host);
+      out.push(host);
+    }
+  }
+  return out.slice(0, 40);
+}
+
+// 同時相容核心欄位名（coat / material）與別名（coatId / materialId），確保設定與匯入配方不漏欄位
+function normalizeStudioAppearance(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const mapped = {
+    ...src,
+    coat: src.coat ?? src.coatId ?? "jerry_blue",
+    material: src.material ?? src.materialId ?? "short_fur",
+    materialStrength: src.materialStrength ?? 0.55,
+  };
+  const core = normalizeAppearance(mapped);
+  return {
+    ...core,
+    name: sanitizeName(src.name, DEFAULT_CAT_NAME),
+  };
+}
+
+function normalizePaintData(raw) {
+  if (!raw || typeof raw !== "object" || !raw.views || typeof raw.views !== "object") {
+    return null;
+  }
+  return {
+    version: Number(raw.version) || 1,
+    size: Number(raw.size) || 256,
+    format: raw.format === "rle" ? "rle" : "png",
+    baseCoatId: typeof raw.baseCoatId === "string" ? raw.baseCoatId : "jerry_blue",
+    hasCustomEdits: Boolean(raw.hasCustomEdits),
+    views: {
+      front: raw.views.front || null,
+      back: raw.views.back || null,
+      left: raw.views.left || null,
+      right: raw.views.right || null,
+    },
+  };
+}
+
+function normalizeSlot(raw, fallbackIdx = 0) {
+  if (!raw || typeof raw !== "object") return null;
+  const appearance = normalizeStudioAppearance(raw.appearance || {});
+  const name = sanitizeName(raw.name || appearance.name, `自訂貓 ${fallbackIdx + 1}`);
+  appearance.name = name;
+  return {
+    id: String(raw.id || `slot_${Date.now()}_${fallbackIdx}`),
+    name,
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+    appearance,
+    paintData: normalizePaintData(raw.paintData),
+  };
+}
+
+function createDefaultState() {
+  const base = createDefaultAppearance();
+  return {
+    version: 1,
+    enabled: true,
+    autoHideOnMeeting: true,
+    hiddenDomains: [],
+    contextMenuMode: DEFAULT_CONTEXT_MENU_MODE,
+    moodMode: "lively",
+    scale: 1.0,
+    appearance: {
+      ...base,
+      coat: "jerry_blue",
+      bodyType: "munchkin",
+      material: "short_fur",
+      materialStrength: 0.55,
+      earStyle: "classic",
+      faceStyle: "star",
+      accessory: "none",
+      scale: 1.0,
+      moodMode: "lively",
+      paintEnabled: true,
+      name: DEFAULT_CAT_NAME,
+    },
+    paintData: null,
+    savedSlots: [],
+    activeSlotId: null,
+    updatedAt: 0,
+  };
+}
+
+function normalizeState(raw = {}) {
+  const def = createDefaultState();
+  const src = raw && typeof raw === "object" ? raw : {};
+  const scale = clampCompanionScale(src.scale ?? src.appearance?.scale ?? def.scale);
+  const moodMode = (src.moodMode ?? src.appearance?.moodMode) === "quiet" ? "quiet" : "lively";
+  const appearance = normalizeStudioAppearance({
+    ...(src.appearance || {}),
+    scale,
+    moodMode,
+  });
+  const savedSlots = Array.isArray(src.savedSlots)
+    ? src.savedSlots.map((s, idx) => normalizeSlot(s, idx)).filter(Boolean).slice(0, MAX_SLOTS)
+    : [];
+  const activeSlotId =
+    typeof src.activeSlotId === "string" && savedSlots.some((s) => s.id === src.activeSlotId)
+      ? src.activeSlotId
+      : null;
+
+  return {
+    version: 1,
+    enabled: typeof src.enabled === "boolean" ? src.enabled : def.enabled,
+    autoHideOnMeeting: typeof src.autoHideOnMeeting === "boolean" ? src.autoHideOnMeeting : def.autoHideOnMeeting,
+    hiddenDomains: normalizeHiddenDomains(src.hiddenDomains),
+    contextMenuMode: normalizeContextMenuMode(src.contextMenuMode),
+    moodMode,
+    scale,
+    appearance,
+    paintData: normalizePaintData(src.paintData),
+    savedSlots,
+    activeSlotId,
+    updatedAt: Number(src.updatedAt) || 0,
+  };
+}
+
+function isExtensionContext() {
+  return hasChromeStorage();
+}
+
+async function loadState() {
+  if (hasChromeStorage()) {
+    return new Promise((resolve) => {
+      chrome.storage.local.get([STORAGE_KEY], (res) => {
+        if (chrome.runtime?.lastError) {
+          resolve(createDefaultState());
+          return;
+        }
+        resolve(normalizeState(res?.[STORAGE_KEY]));
+      });
+    });
+  }
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) return normalizeState(JSON.parse(raw));
+    } catch {
+      // 忽略損毀資料，安全回退預設藍灰曼赤肯傑利
+    }
+  }
+  return createDefaultState();
+}
+
+async function saveState(patchOrState) {
+  const current = await loadState();
+  const mergedAppearance =
+    patchOrState && typeof patchOrState.appearance === "object"
+      ? { ...current.appearance, ...patchOrState.appearance }
+      : { ...current.appearance };
+
+  if (patchOrState && "scale" in patchOrState) {
+    mergedAppearance.scale = patchOrState.scale;
+  }
+  if (patchOrState && "moodMode" in patchOrState) {
+    mergedAppearance.moodMode = patchOrState.moodMode;
+  }
+
+  const next = normalizeState({
+    ...current,
+    ...patchOrState,
+    appearance: mergedAppearance,
+    updatedAt: Date.now(),
+  });
+
+  if (hasChromeStorage()) {
+    await new Promise((resolve, reject) => {
+      chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        if (chrome.runtime?.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        resolve();
+      });
+    });
+  } else if (typeof window !== "undefined" && window.localStorage) {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(STATE_EVENT_NAME, { detail: next }));
+  }
+
+  return next;
+}
+
+async function saveSlot({ id = null, name, appearance, paintData = null }) {
+  const current = await loadState();
+  const slots = [...current.savedSlots];
+  slotSeq += 1;
+  const slotId = id || `slot_${Date.now().toString(36)}_${slotSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const normalized = normalizeSlot({ id: slotId, name, appearance, paintData, updatedAt: Date.now() }, slots.length);
+  const existingIdx = slots.findIndex((s) => s.id === slotId);
+  if (existingIdx >= 0) {
+    slots[existingIdx] = normalized;
+  } else {
+    if (slots.length >= MAX_SLOTS) {
+      slots.pop();
+    }
+    slots.unshift(normalized);
+  }
+  const next = await saveState({
+    savedSlots: slots,
+    activeSlotId: normalized.id,
+    appearance: normalized.appearance,
+    paintData: normalized.paintData,
+  });
+  return { state: next, slot: normalized };
+}
+
+async function deleteSlot(slotId) {
+  const current = await loadState();
+  const slots = current.savedSlots.filter((s) => s.id !== slotId);
+  const activeSlotId = current.activeSlotId === slotId ? null : current.activeSlotId;
+  return saveState({ savedSlots: slots, activeSlotId });
+}
+
+async function applySlot(slotId) {
+  const current = await loadState();
+  const slot = current.savedSlots.find((s) => s.id === slotId);
+  if (!slot) return current;
+  return saveState({
+    activeSlotId: slot.id,
+    appearance: {
+      ...slot.appearance,
+      scale: current.scale,
+      moodMode: current.moodMode,
+    },
+    paintData: slot.paintData,
+  });
+}
+
+function subscribeState(callback) {
+  if (typeof callback !== "function") return () => {};
+
+  if (hasChromeStorage()) {
+    const handler = (changes, area) => {
+      if (area !== "local" || !changes[STORAGE_KEY]) return;
+      callback(normalizeState(changes[STORAGE_KEY].newValue));
+    };
+    chrome.storage.onChanged.addListener(handler);
+    return () => chrome.storage.onChanged.removeListener(handler);
+  }
+
+  if (typeof window === "undefined") return () => {};
+  const onLocal = (e) => {
+    if (e.detail) callback(normalizeState(e.detail));
+  };
+  const onCrossTab = (e) => {
+    if (e.key !== STORAGE_KEY || !e.newValue) return;
+    try {
+      callback(normalizeState(JSON.parse(e.newValue)));
+    } catch {
+      // 忽略無效 JSON
+    }
+  };
+  window.addEventListener(STATE_EVENT_NAME, onLocal);
+  window.addEventListener("storage", onCrossTab);
+  return () => {
+    window.removeEventListener(STATE_EVENT_NAME, onLocal);
+    window.removeEventListener("storage", onCrossTab);
+  };
+}
+
+// 免 tabs 權限派送即時互動道具指令（box / butterfly / yarn / pet）
+async function dispatchToyCommand(kind) {
+  const cmd = {
+    kind: String(kind || "box"),
+    ts: Date.now(),
+    nonce: Math.random().toString(36).slice(2, 8),
+  };
+  if (hasChromeStorage()) {
+    await new Promise((resolve) => {
+      chrome.storage.local.set({ [COMMAND_KEY]: cmd }, () => resolve());
+    });
+  } else if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(COMMAND_KEY, JSON.stringify(cmd));
+    } catch {
+      // 忽略寫入失敗
+    }
+    window.dispatchEvent(new CustomEvent(CMD_EVENT_NAME, { detail: cmd }));
+  }
+  return cmd;
+}
+
+function subscribeToyCommands(callback) {
+  if (typeof callback !== "function") return () => {};
+  let lastNonce = "";
+
+  const emitIfFresh = (cmd) => {
+    if (!cmd || typeof cmd !== "object" || !cmd.kind) return;
+    if (cmd.nonce && cmd.nonce === lastNonce) return;
+    if (Date.now() - (Number(cmd.ts) || 0) > 6000) return;
+    lastNonce = cmd.nonce || `${cmd.ts}`;
+    callback(cmd);
+  };
+
+  if (hasChromeStorage()) {
+    const handler = (changes, area) => {
+      if (area !== "local" || !changes[COMMAND_KEY]) return;
+      emitIfFresh(changes[COMMAND_KEY].newValue);
+    };
+    chrome.storage.onChanged.addListener(handler);
+    return () => chrome.storage.onChanged.removeListener(handler);
+  }
+
+  if (typeof window === "undefined") return () => {};
+  const onLocal = (e) => emitIfFresh(e.detail);
+  const onStorage = (e) => {
+    if (e.key !== COMMAND_KEY || !e.newValue) return;
+    try {
+      emitIfFresh(JSON.parse(e.newValue));
+    } catch {
+      // 忽略無效指令
+    }
+  };
+  window.addEventListener(CMD_EVENT_NAME, onLocal);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(CMD_EVENT_NAME, onLocal);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+// 匯出／匯入完整貓咪配方（含外觀設定與四視圖塗裝資料）
+function exportRecipeBundle({ name, appearance, paintData = null }) {
+  const normApp = normalizeStudioAppearance({ ...appearance, name });
+  return JSON.stringify(
+    {
+      schema: "cat-companion-recipe",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      name: normApp.name,
+      appearance: normApp,
+      paintData: normalizePaintData(paintData),
+    },
+    null,
+    2,
+  );
+}
+
+function importRecipeBundle(rawInput) {
+  try {
+    const parsed = typeof rawInput === "string" ? JSON.parse(rawInput) : rawInput;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ok: false, error: "配方格式不正確，請選擇本工作室匯出的配方檔。" };
+    }
+    const rawApp = parsed.appearance && typeof parsed.appearance === "object" ? parsed.appearance : parsed;
+    const appearance = normalizeStudioAppearance({ ...rawApp, name: parsed.name || rawApp.name });
+    const paintData = normalizePaintData(parsed.paintData);
+    return {
+      ok: true,
+      name: appearance.name,
+      appearance,
+      paintData,
+    };
+  } catch (err) {
+    return { ok: false, error: `無法讀取配方：${err.message}` };
+  }
+}
+
+__exp["STORAGE_KEY"] = STORAGE_KEY;
+__exp["COMMAND_KEY"] = COMMAND_KEY;
+__exp["MAX_SLOTS"] = MAX_SLOTS;
+__exp["DEFAULT_CAT_NAME"] = DEFAULT_CAT_NAME;
+__exp["normalizeStudioAppearance"] = normalizeStudioAppearance;
+__exp["createDefaultState"] = createDefaultState;
+__exp["normalizeState"] = normalizeState;
+__exp["isExtensionContext"] = isExtensionContext;
+__exp["loadState"] = loadState;
+__exp["saveState"] = saveState;
+__exp["saveSlot"] = saveSlot;
+__exp["deleteSlot"] = deleteSlot;
+__exp["applySlot"] = applySlot;
+__exp["subscribeState"] = subscribeState;
+__exp["dispatchToyCommand"] = dispatchToyCommand;
+__exp["subscribeToyCommands"] = subscribeToyCommands;
+__exp["exportRecipeBundle"] = exportRecipeBundle;
+__exp["importRecipeBundle"] = importRecipeBundle;
+
+},
+"src/studio/colorPicker.js": function (__exp, __req) {
+// 管什麼：工作室專屬輕量互動調色盤（2D 飽和度/明度方塊＋色相滑條＋Hex 輸入＋12 顆自然貓毛色票＋最近 6 色）。
+// 誰呼叫：studioApp.js 左側工具欄。
+// 關鍵數值：NATURAL_CAT_SWATCHES（12 顆自然毛色與眼色）、RECENT_LIMIT（6 色）。
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+const NATURAL_CAT_SWATCHES = [
+  { hex: "#6E7E91", label: "藍灰傑利" },
+  { hex: "#DFE4EA", label: "奶油淺灰" },
+  { hex: "#FFFDF7", label: "牛奶純白" },
+  { hex: "#F2E6D2", label: "暹羅象牙" },
+  { hex: "#EB8B38", label: "暖橘虎斑" },
+  { hex: "#B85314", label: "焦糖深橘" },
+  { hex: "#4A3228", label: "焦糖深棕" },
+  { hex: "#1B1E28", label: "曜石炭黑" },
+  { hex: "#F29BA8", label: "蜜桃粉紅" },
+  { hex: "#F5B841", label: "琥珀金黃" },
+  { hex: "#46C46E", label: "翡翠亮綠" },
+  { hex: "#64C8FF", label: "冰霜淡藍" },
+];
+
+const RECENT_LIMIT = 6;
+
+function hsvToRgb(h, s, v) {
+  const hh = (((h % 360) + 360) % 360) / 60;
+  const c = v * s;
+  const x = c * (1 - Math.abs((hh % 2) - 1));
+  const m = v - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hh < 1) [r, g, b] = [c, x, 0];
+  else if (hh < 2) [r, g, b] = [x, c, 0];
+  else if (hh < 3) [r, g, b] = [0, c, x];
+  else if (hh < 4) [r, g, b] = [0, x, c];
+  else if (hh < 5) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+function rgbToHsv(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const d = max - min;
+  let h = 0;
+  if (d > 0.0001) {
+    if (max === rn) h = 60 * (((gn - bn) / d) % 6);
+    else if (max === gn) h = 60 * ((bn - rn) / d + 2);
+    else h = 60 * ((rn - gn) / d + 4);
+  }
+  if (h < 0) h += 360;
+  const s = max === 0 ? 0 : d / max;
+  return [h, s, max];
+}
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || "").trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function rgbToHex(r, g, b) {
+  const h = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0").toUpperCase();
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+function createColorPicker(container, { initialColor = "#EB8B38", onChange = null } = {}) {
+  let hue = 28;
+  let sat = 0.76;
+  let val = 0.92;
+  let currentHex = "#EB8B38";
+  const recentColors = ["#6E7E91", "#EB8B38", "#1B1E28", "#FAF6F0", "#F29BA8", "#F5B841"];
+
+  const wrap = document.createElement("div");
+  wrap.className = "cp-root";
+
+  // 2D 飽和度／明度方塊
+  const svWrap = document.createElement("div");
+  svWrap.className = "cp-sv-wrap";
+  const svCanvas = document.createElement("canvas");
+  svCanvas.className = "cp-sv-canvas";
+  svCanvas.width = 216;
+  svCanvas.height = 112;
+  const svKnob = document.createElement("div");
+  svKnob.className = "cp-sv-knob";
+  svWrap.append(svCanvas, svKnob);
+
+  // 色相滑條
+  const hueWrap = document.createElement("div");
+  hueWrap.className = "cp-hue-wrap";
+  const hueInput = document.createElement("input");
+  hueInput.type = "range";
+  hueInput.min = "0";
+  hueInput.max = "359";
+  hueInput.step = "1";
+  hueInput.className = "cp-hue-slider";
+  hueInput.setAttribute("aria-label", "色相");
+  hueWrap.appendChild(hueInput);
+
+  // 當前預覽色點 ＋ Hex 輸入框
+  const hexRow = document.createElement("div");
+  hexRow.className = "cp-hex-row";
+  const previewDot = document.createElement("span");
+  previewDot.className = "cp-preview-dot";
+  const hexInput = document.createElement("input");
+  hexInput.type = "text";
+  hexInput.maxLength = 7;
+  hexInput.spellcheck = false;
+  hexInput.className = "cp-hex-input";
+  hexInput.setAttribute("aria-label", "十六進位色碼");
+  hexRow.append(previewDot, hexInput);
+
+  // 12 顆自然貓毛色票
+  const swatchLabel = document.createElement("div");
+  swatchLabel.className = "cp-sub-label";
+  swatchLabel.textContent = "自然貓毛色票";
+  const swatchGrid = document.createElement("div");
+  swatchGrid.className = "cp-swatch-grid";
+
+  const swatchButtons = [];
+  for (const item of NATURAL_CAT_SWATCHES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cp-swatch";
+    btn.style.backgroundColor = item.hex;
+    btn.title = `${item.label} (${item.hex})`;
+    btn.setAttribute("aria-label", item.label);
+    btn.dataset.hex = item.hex;
+    btn.addEventListener("click", () => {
+      api.setColor(item.hex, false);
+    });
+    swatchGrid.appendChild(btn);
+    swatchButtons.push(btn);
+  }
+
+  // 最近使用 6 色
+  const recentLabel = document.createElement("div");
+  recentLabel.className = "cp-sub-label";
+  recentLabel.textContent = "最近使用";
+  const recentRow = document.createElement("div");
+  recentRow.className = "cp-recent-row";
+
+  wrap.append(svWrap, hueWrap, hexRow, swatchLabel, swatchGrid, recentLabel, recentRow);
+  container.appendChild(wrap);
+
+  const svCtx = svCanvas.getContext("2d");
+
+  const renderSvSquare = () => {
+    if (!svCtx) return;
+    const w = svCanvas.width;
+    const h = svCanvas.height;
+    const [hr, hg, hb] = hsvToRgb(hue, 1, 1);
+    svCtx.fillStyle = `rgb(${hr},${hg},${hb})`;
+    svCtx.fillRect(0, 0, w, h);
+
+    const whiteGrad = svCtx.createLinearGradient(0, 0, w, 0);
+    whiteGrad.addColorStop(0, "rgba(255,255,255,1)");
+    whiteGrad.addColorStop(1, "rgba(255,255,255,0)");
+    svCtx.fillStyle = whiteGrad;
+    svCtx.fillRect(0, 0, w, h);
+
+    const blackGrad = svCtx.createLinearGradient(0, 0, 0, h);
+    blackGrad.addColorStop(0, "rgba(0,0,0,0)");
+    blackGrad.addColorStop(1, "rgba(0,0,0,1)");
+    svCtx.fillStyle = blackGrad;
+    svCtx.fillRect(0, 0, w, h);
+  };
+
+  const renderRecent = () => {
+    recentRow.replaceChildren();
+    for (const hex of recentColors) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cp-swatch cp-swatch--recent";
+      if (hex === currentHex) btn.classList.add("is-active");
+      btn.style.backgroundColor = hex;
+      btn.title = hex;
+      btn.setAttribute("aria-label", `最近顏色 ${hex}`);
+      btn.addEventListener("click", () => api.setColor(hex, false));
+      recentRow.appendChild(btn);
+    }
+  };
+
+  const syncUi = (silent = false) => {
+    const [r, g, b] = hsvToRgb(hue, sat, val);
+    currentHex = rgbToHex(r, g, b);
+    previewDot.style.backgroundColor = currentHex;
+    if (document.activeElement !== hexInput) {
+      hexInput.value = currentHex;
+    }
+    hueInput.value = String(Math.round(hue));
+    svKnob.style.left = `${(sat * 100).toFixed(2)}%`;
+    svKnob.style.top = `${((1 - val) * 100).toFixed(2)}%`;
+    svKnob.style.backgroundColor = currentHex;
+    for (const btn of swatchButtons) {
+      btn.classList.toggle("is-active", btn.dataset.hex === currentHex);
+    }
+    renderRecent();
+    if (!silent && typeof onChange === "function") {
+      onChange(currentHex);
+    }
+  };
+
+  const updateSvFromPointer = (clientX, clientY) => {
+    const rect = svWrap.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    sat = clamp((clientX - rect.left) / rect.width, 0, 1);
+    val = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
+    syncUi(false);
+  };
+
+  let draggingSv = false;
+  svWrap.addEventListener("pointerdown", (e) => {
+    draggingSv = true;
+    svWrap.setPointerCapture(e.pointerId);
+    updateSvFromPointer(e.clientX, e.clientY);
+  });
+  svWrap.addEventListener("pointermove", (e) => {
+    if (!draggingSv) return;
+    updateSvFromPointer(e.clientX, e.clientY);
+  });
+  const endSvDrag = (e) => {
+    if (!draggingSv) return;
+    draggingSv = false;
+    try {
+      svWrap.releasePointerCapture(e.pointerId);
+    } catch {
+      // 忽略
+    }
+  };
+  svWrap.addEventListener("pointerup", endSvDrag);
+  svWrap.addEventListener("pointercancel", endSvDrag);
+
+  hueInput.addEventListener("input", () => {
+    hue = Number(hueInput.value) || 0;
+    renderSvSquare();
+    syncUi(false);
+  });
+
+  hexInput.addEventListener("change", () => {
+    const raw = hexInput.value.trim();
+    const withHash = raw.startsWith("#") ? raw : `#${raw}`;
+    if (hexToRgb(withHash)) {
+      api.setColor(withHash, false);
+    } else {
+      hexInput.value = currentHex;
+    }
+  });
+
+  const api = {
+    setColor(hex, silent = true) {
+      const rgb = hexToRgb(hex);
+      if (!rgb) return currentHex;
+      const [h, s, v] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+      if (s > 0.01) hue = h;
+      sat = s;
+      val = v;
+      renderSvSquare();
+      syncUi(silent);
+      return currentHex;
+    },
+    recordRecent(hex) {
+      const rgb = hexToRgb(hex);
+      if (!rgb) return;
+      const norm = rgbToHex(rgb[0], rgb[1], rgb[2]);
+      const idx = recentColors.indexOf(norm);
+      if (idx >= 0) recentColors.splice(idx, 1);
+      recentColors.unshift(norm);
+      if (recentColors.length > RECENT_LIMIT) recentColors.length = RECENT_LIMIT;
+      renderRecent();
+    },
+    getColor() {
+      return currentHex;
+    },
+  };
+
+  api.setColor(initialColor, true);
+  return api;
+}
+
+__exp["NATURAL_CAT_SWATCHES"] = NATURAL_CAT_SWATCHES;
+__exp["createColorPicker"] = createColorPicker;
+
+},
+"src/studio/icons.js": function (__exp, __req) {
+// 管什麼：工作室與彈窗共用之精簡線條 SVG 圖示工廠＋6 款眼型視覺小圖示（0 外部字型、0 裝飾 Emoji、符合 MV3 嚴格 CSP）。
+// 誰呼叫：studioApp.js、popup.js、webApp.js、colorPicker.js。
+// 關鍵數值：VIEWBOX 固定 20×20（眼型圖示為 32×16），筆畫寬度 1.65，圓頭圓角一致對齊圖示槽。
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+const ICON_PATHS = {
+  // 頂部三模式分頁圖示
+  style: [
+    ["path", { d: "M10 3.2l1.4 4.1 4.1 1.4-4.1 1.4L10 14.2l-1.4-4.1-4.1-1.4 4.1-1.4z" }],
+    ["path", { d: "M15.4 12.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" }],
+  ],
+  paint: [
+    ["path", { d: "M14.2 3.8l2 2-7.6 7.6c-.8.8-2 1.2-3.2 1.2l-.9.1.1-.9c0-1.2.4-2.4 1.2-3.2z" }],
+    ["path", { d: "M11.8 6.2l2 2" }],
+    ["path", { d: "M4 16.5h12" }],
+  ],
+  collection: [
+    ["path", { d: "M5 4.2h10a1.4 1.4 0 0 1 1.4 1.4v10.8L10 13.2l-6.4 3.2V5.6A1.4 1.4 0 0 1 5 4.2z" }],
+  ],
+
+  // 6 種畫筆
+  fur: [
+    ["path", { d: "M4 15.5c2.2-1 4.2-3 5.8-5.6 1.5-2.4 3.4-4.2 5.7-5.4-0.6 2.8-2 5.2-4 7.2-1.8 1.8-4.2 3.2-7.5 3.8z" }],
+    ["path", { d: "M7.5 16.5c1.6-0.3 3.2-1 4.5-2" }],
+    ["path", { d: "M12.5 5.2l2.3 2.3" }],
+  ],
+  airbrush: [
+    ["path", { d: "M11.5 8.5l4.5-4.5 1.5 1.5-4.5 4.5z" }],
+    ["path", { d: "M9 11l2.5-2.5" }],
+    ["circle", { cx: "6.5", cy: "13.5", r: "0.9", fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: "4.5", cy: "15.5", r: "0.75", fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: "8.2", cy: "16", r: "0.75", fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: "4.5", cy: "12.2", r: "0.75", fill: "currentColor", stroke: "none" }],
+  ],
+  solid: [
+    ["path", { d: "M14.5 3.5l2 2-7.8 7.8-2.8.8.8-2.8z" }],
+    ["path", { d: "M4 16.5h12" }],
+  ],
+  tabby: [
+    ["path", { d: "M4 6.5c3-1.5 9-1.5 12 0" }],
+    ["path", { d: "M3.5 10.5c3.5-1.5 9.5-1.5 13 0" }],
+    ["path", { d: "M4.5 14.5c2.8-1.3 8.2-1.3 11 0" }],
+  ],
+  stamp: [
+    ["path", { d: "M8 10V6.5a2 2 0 1 1 4 0V10" }],
+    ["rect", { x: "4.5", y: "10", width: "11", height: "4", rx: "1.4" }],
+    ["path", { d: "M4 16.5h12" }],
+  ],
+  eraser: [
+    ["path", { d: "M7.2 15.5l-3.7-3.7a1.5 1.5 0 0 1 0-2.1l6.1-6.1a1.5 1.5 0 0 1 2.1 0l4.8 4.8a1.5 1.5 0 0 1 0 2.1l-5 5H7.2z" }],
+    ["path", { d: "M9.5 15.5h7" }],
+  ],
+
+  // 繪圖輔助工具
+  bucket: [
+    ["path", { d: "M4.5 10.5L10 5l5.5 5.5-5.5 5.5z" }],
+    ["path", { d: "M8 3.5l4.5 4.5" }],
+    ["path", { d: "M16 12.5c1.1 1.4 1.5 2.2 1.5 3a1.5 1.5 0 0 1-3 0c0-.8.4-1.6 1.5-3z" }],
+  ],
+  eyedropper: [
+    ["path", { d: "M13.5 3.5l3 3-2 2-3-3z" }],
+    ["path", { d: "M11.5 5.5l3 3-6.5 6.5-3.2.8.8-3.2z" }],
+  ],
+  mirror: [
+    ["path", { d: "M10 3v14", "stroke-dasharray": "2 2" }],
+    ["path", { d: "M7.5 6.5L3.5 13.5h4z" }],
+    ["path", { d: "M12.5 6.5l4 7h-4z" }],
+  ],
+  lock: [
+    ["rect", { x: "4.5", y: "9", width: "11", height: "8", rx: "2" }],
+    ["path", { d: "M7 9V6.8a3 3 0 0 1 6 0V9" }],
+  ],
+  guides: [
+    ["circle", { cx: "10", cy: "11.2", r: "5.2", "stroke-dasharray": "2.4 2" }],
+    ["path", { d: "M6.4 7.5L5.8 3.8l3.2 2.4" }],
+    ["path", { d: "M13.6 7.5l.6-3.7-3.2 2.4" }],
+  ],
+  undo: [
+    ["path", { d: "M7.5 6.5L4 10l3.5 3.5" }],
+    ["path", { d: "M4.5 10h7.2a4.3 4.3 0 1 1 0 8.6H9.5" }],
+  ],
+  redo: [
+    ["path", { d: "M12.5 6.5L16 10l-3.5 3.5" }],
+    ["path", { d: "M15.5 10H8.3a4.3 4.3 0 1 0 0 8.6h2.2" }],
+  ],
+  clear: [
+    ["path", { d: "M4.5 6h11" }],
+    ["path", { d: "M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6" }],
+    ["path", { d: "M6 6l.7 9.5a1.5 1.5 0 0 0 1.5 1.4h3.6a1.5 1.5 0 0 0 1.5-1.4L14 6" }],
+  ],
+
+  // 印章造型
+  heart: [
+    ["path", { d: "M10 16.2s-5.8-3.7-5.8-7.6A3.4 3.4 0 0 1 10 6.2a3.4 3.4 0 0 1 5.8 2.4c0 3.9-5.8 7.6-5.8 7.6z" }],
+  ],
+  star: [
+    ["path", { d: "M10 3.5l2 4.2 4.6.6-3.3 3.2.8 4.6L10 13.9l-4.1 2.2.8-4.6-3.3-3.2 4.6-.6z" }],
+  ],
+  paw: [
+    ["ellipse", { cx: "10", cy: "13", rx: "3.4", ry: "2.6" }],
+    ["circle", { cx: "6.2", cy: "8.8", r: "1.2" }],
+    ["circle", { cx: "8.8", cy: "7", r: "1.2" }],
+    ["circle", { cx: "11.2", cy: "7", r: "1.2" }],
+    ["circle", { cx: "13.8", cy: "8.8", r: "1.2" }],
+  ],
+  moon: [
+    ["path", { d: "M13.8 13.4A5.8 5.8 0 0 1 7.6 4.5a5.8 5.8 0 1 0 7.9 8.1c-.5.4-1.1.7-1.7.8z" }],
+  ],
+  fish: [
+    ["path", { d: "M3.5 10c2.2-3.2 6.8-3.2 9.8 0-3 3.2-7.6 3.2-9.8 0z" }],
+    ["path", { d: "M13.3 10l3.2-2.8v5.6z" }],
+  ],
+
+  // 玩具道具
+  box: [
+    ["path", { d: "M3.5 7.5L10 4.5l6.5 3v7.5L10 17.5l-6.5-2.5z" }],
+    ["path", { d: "M3.5 7.5L10 10.5l6.5-3" }],
+    ["path", { d: "M10 10.5v7" }],
+  ],
+  butterfly: [
+    ["path", { d: "M10 10C7.5 5 3.5 5.2 3.8 8.8c.2 2 2.4 2.4 4.2 1.8-1.6 1-2.8 3.2-1 4.4 1.6 1 3-1.4 3-3.2" }],
+    ["path", { d: "M10 10c2.5-5 6.5-4.8 6.2-1.2-.2 2-2.4 2.4-4.2 1.8 1.6 1 2.8 3.2 1 4.4-1.6 1-3-1.4-3-3.2" }],
+    ["path", { d: "M10 6.5v8" }],
+  ],
+  yarn: [
+    ["circle", { cx: "9.5", cy: "10", r: "5.8" }],
+    ["path", { d: "M5 8.5c2.5-1.5 6.5-1.5 9 0" }],
+    ["path", { d: "M6 12.8c2.4 1.2 5.4.8 7.8-.8" }],
+    ["path", { d: "M14.8 12.8c1.4.8 2.4 1.8 2.2 3.2" }],
+  ],
+  highfive: [
+    ["path", { d: "M6.5 14.5v-5a1.1 1.1 0 0 1 2.2 0v2" }],
+    ["path", { d: "M8.7 11.5V6.2a1.1 1.1 0 0 1 2.2 0v5.3" }],
+    ["path", { d: "M10.9 11.5V7a1.1 1.1 0 0 1 2.2 0v4.8" }],
+    ["path", { d: "M13.1 11.8V9.2a1.1 1.1 0 0 1 2.2 0v4.2c0 2.3-1.8 3.8-4.4 3.8c-2.5 0-4.4-1.3-4.4-2.7" }],
+    ["path", { d: "M3.8 5.2l1.6 1.2M16.2 5.2l-1.6 1.2" }],
+  ],
+
+  // 工作室與一般動作
+  palette: [
+    ["path", { d: "M10 3.5a6.5 6.5 0 1 0 0 13h1.2a1.8 1.8 0 0 0 0-3.6h-.5a1.5 1.5 0 0 1 0-3h3.2A2.6 2.6 0 0 0 16.5 7.3 6.5 6.5 0 0 0 10 3.5z" }],
+    ["circle", { cx: "7.2", cy: "8.2", r: "0.9", fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: "10.2", cy: "6.8", r: "0.9", fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: "6.6", cy: "11.6", r: "0.9", fill: "currentColor", stroke: "none" }],
+  ],
+  rotate: [
+    ["path", { d: "M15.8 8.2A6 6 0 0 0 5.3 6.5" }],
+    ["path", { d: "M16 4.8v3.6h-3.6" }],
+    ["path", { d: "M4.2 11.8a6 6 0 0 0 10.5 1.7" }],
+    ["path", { d: "M4 15.2v-3.6h3.6" }],
+  ],
+  download: [
+    ["path", { d: "M10 4v8.5" }],
+    ["path", { d: "M6.5 9.2L10 12.8l3.5-3.6" }],
+    ["path", { d: "M4 15.8h12" }],
+  ],
+  upload: [
+    ["path", { d: "M10 12.5V4" }],
+    ["path", { d: "M6.5 7.3L10 3.8l3.5 3.5" }],
+    ["path", { d: "M4 15.8h12" }],
+  ],
+  image: [
+    ["rect", { x: "3.5", y: "4.5", width: "13", height: "11", rx: "2" }],
+    ["circle", { cx: "7.5", cy: "8.3", r: "1.1" }],
+    ["path", { d: "M4.2 14l3.6-3.4 2.6 2.3 2.1-2 3.3 3.1" }],
+  ],
+  save: [
+    ["path", { d: "M5 3.8h8.5l2.7 2.7v9.7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1z" }],
+    ["path", { d: "M7 3.8v4.2h5.5V3.8" }],
+    ["rect", { x: "6.8", y: "11.5", width: "6.4", height: "5.7" }],
+  ],
+  chevron: [
+    ["path", { d: "M6 8l4 4 4-4" }],
+  ],
+  plus: [
+    ["path", { d: "M10 4.5v11" }],
+    ["path", { d: "M4.5 10h11" }],
+  ],
+  close: [
+    ["path", { d: "M6 6l8 8" }],
+    ["path", { d: "M14 6l-8 8" }],
+  ],
+  check: [
+    ["path", { d: "M4.5 10.5l3.6 3.6 7.4-7.8" }],
+  ],
+};
+
+function addSvgEl(svg, tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  svg.appendChild(el);
+  return el;
+}
+
+function createIcon(name, size = 16, className = "ico") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.65");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+
+  const shapes = ICON_PATHS[name] || ICON_PATHS.solid;
+  for (const [tag, attrs] of shapes) {
+    addSvgEl(svg, tag, attrs);
+  }
+  return svg;
+}
+
+// 6 款眼型視覺化小圖示（雙眼比例直覺一目了然，用於工作室與 Popup 眼型鈕）
+function createEyeStyleIcon(faceStyle, width = 32, className = "eye-ico") {
+  const height = Math.round(width * 0.5);
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 32 16");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+
+  const centers = [8.5, 23.5];
+
+  if (faceStyle === "ditto") {
+    for (const cx of centers) {
+      addSvgEl(svg, "circle", { cx, cy: 7.2, r: 2.3, fill: "currentColor" });
+    }
+    addSvgEl(svg, "path", {
+      d: "M12.2 11.4Q16 14 19.8 11.4",
+      stroke: "currentColor",
+      "stroke-width": 1.55,
+      "stroke-linecap": "round",
+    });
+    return svg;
+  }
+
+  if (faceStyle === "sleepy") {
+    for (const cx of centers) {
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.1} 7.2A4.1 4.4 0 0 0 ${cx + 4.1} 7.2Z`,
+        fill: "#F2A93B",
+        stroke: "currentColor",
+        "stroke-width": 0.9,
+      });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.8, rx: 1.5, ry: 2.1, fill: "currentColor" });
+      addSvgEl(svg, "circle", { cx: cx - 1.2, cy: 8.3, r: 0.75, fill: "#FFFFFF" });
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.8} 6.9Q${cx} 7.9 ${cx + 4.8} 6.9`,
+        stroke: "currentColor",
+        "stroke-width": 1.85,
+        "stroke-linecap": "round",
+      });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "crescent") {
+    for (const cx of centers) {
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.6} 10.6Q${cx} 3.2 ${cx + 4.6} 10.6Q${cx + 3.1} 11.2 ${cx + 2.4} 10.3Q${cx} 6.4 ${cx - 2.4} 10.3Q${cx - 3.1} 11.2 ${cx - 4.6} 10.6Z`,
+        fill: "currentColor",
+      });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "sparkle") {
+    for (const cx of centers) {
+      addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.3, ry: 4.8, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 2.5, ry: 3.0, fill: "currentColor" });
+      addSvgEl(svg, "path", {
+        d: `M${cx - 1.2} 4.2L${cx - 0.7} 5.9L${cx + 1.0} 6.4L${cx - 0.7} 6.9L${cx - 1.2} 8.6L${cx - 1.7} 6.9L${cx - 3.4} 6.4L${cx - 1.7} 5.9Z`,
+        fill: "#FFFFFF",
+      });
+      addSvgEl(svg, "circle", { cx: cx + 1.5, cy: 10.1, r: 0.75, fill: "#FFFFFF" });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "cool") {
+    for (const [cx, dir] of [[8.5, -1], [23.5, 1]]) {
+      const tipX = cx + dir * 5.4;
+      const inX = cx - dir * 3.8;
+      addSvgEl(svg, "path", {
+        d: `M${inX} 9.2Q${cx} 3.6 ${cx + dir * 4.4} 6.6Q${cx} 12.2 ${inX} 9.2Z`,
+        fill: "#F2A93B",
+      });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.25, ry: 2.8, fill: "currentColor" });
+      addSvgEl(svg, "circle", { cx: cx - dir * 0.9, cy: 6.8, r: 0.85, fill: "#FFFFFF" });
+      addSvgEl(svg, "path", {
+        d: `M${inX} 9.1Q${cx} 3.4 ${cx + dir * 4.3} 6.5L${tipX} 5.1`,
+        stroke: "currentColor",
+        "stroke-width": 1.75,
+        "stroke-linecap": "round",
+      });
+    }
+    return svg;
+  }
+
+  // 預設 classic star 亮眼
+  for (const cx of centers) {
+    addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.1, ry: 4.7, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
+    addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.85, ry: 2.75, fill: "currentColor" });
+    addSvgEl(svg, "circle", { cx: cx - 1.15, cy: 6.1, r: 1.3, fill: "#FFFFFF" });
+    addSvgEl(svg, "circle", { cx: cx + 1.1, cy: 9.8, r: 0.6, fill: "#FFFFFF" });
+  }
+  return svg;
+}
+
+__exp["createIcon"] = createIcon;
+__exp["createEyeStyleIcon"] = createEyeStyleIcon;
+
+},
+"src/studio/paintCanvasView.js": function (__exp, __req) {
+// 管什麼：工作室 512×512「奶油繪圖紙圓滾滾萌貓塗色本」2D 四視圖畫布元件（滑順連筆、暖褐插畫線稿、即時筆刷圓環與對稱軸導線）。
+// 誰呼叫：studioApp.js。
+// 關鍵數值：DISPLAY_SIZE（512）、底層 PAINT_SIZE（256）、奶油紙底色 #FBF8F1、暖褐插畫線稿 #7A7268。
+
+const { PAINT_SIZE, drawTemplateOverlay } = __req("src/core/paintSystem.js");
+
+const DISPLAY_SIZE = 512;
+const LIVE_SYNC_INTERVAL_MS = 40;
+const PAPER_BG = "#FBF8F1";
+
+const REGION_LABELS_ZH = {
+  outside: "畫紙外圍",
+  head: "頭部",
+  earL: "左耳",
+  earR: "右耳",
+  body: "身體",
+  tail: "尾巴",
+  frontLegs: "前爪",
+  backLegs: "後爪",
+};
+
+// 在奶油紙上疊繪極輕柔的雙層暖褐插畫定位線（深毛／淺毛上皆能清楚柔和看見眼位、小鼻與微笑 w）
+function drawColoringBookFaceGuides(ctx, viewId, displaySize) {
+  const k = displaySize / PAINT_SIZE;
+  const strokePass = (strokeColor, lineW, fillColor) => {
+    ctx.save();
+    ctx.strokeStyle = strokeColor;
+    ctx.fillStyle = fillColor;
+    ctx.lineWidth = lineW;
+    ctx.lineCap = "round";
+
+    if (viewId === "front") {
+      ctx.setLineDash([4, 3.5]);
+      ctx.beginPath();
+      ctx.ellipse(104 * k, 90 * k, 9.2 * k, 11.2 * k, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(152 * k, 90 * k, 9.2 * k, 11.2 * k, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(124.6 * k, 100.5 * k);
+      ctx.lineTo(131.4 * k, 100.5 * k);
+      ctx.quadraticCurveTo(128 * k, 105.0 * k, 124.6 * k, 100.5 * k);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(120.5 * k, 108.5 * k);
+      ctx.quadraticCurveTo(124.2 * k, 112.5 * k, 128 * k, 108.5 * k);
+      ctx.quadraticCurveTo(131.8 * k, 112.5 * k, 135.5 * k, 108.5 * k);
+      ctx.stroke();
+
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(87 * k, 56 * k);
+      ctx.quadraticCurveTo(85 * k, 37 * k, 99 * k, 50 * k);
+      ctx.moveTo(169 * k, 56 * k);
+      ctx.quadraticCurveTo(171 * k, 37 * k, 157 * k, 50 * k);
+      ctx.stroke();
+    } else if (viewId === "left" || viewId === "right") {
+      const flip = (x) => (viewId === "left" ? PAINT_SIZE - 1 - x : x);
+      ctx.setLineDash([4, 3.5]);
+      ctx.beginPath();
+      ctx.ellipse(flip(188) * k, 90 * k, 8.2 * k, 10.6 * k, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(flip(209) * k, 100 * k, 2.3 * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  strokePass("rgba(255, 252, 245, 0.32)", 2.2, "rgba(255, 252, 245, 0.25)");
+  strokePass("rgba(82, 74, 68, 0.42)", 1.25, "rgba(82, 74, 68, 0.34)");
+}
+
+function createPaintCanvasView(canvas, {
+  paintDoc,
+  getToolState,
+  onStrokeLive = null,
+  onStrokeCommit = null,
+  onColorPicked = null,
+  onHoverRegion = null,
+  onBeforeDraw = null,
+} = {}) {
+  canvas.width = DISPLAY_SIZE;
+  canvas.height = DISPLAY_SIZE;
+  const ctx = canvas.getContext("2d");
+
+  let activeView = "front";
+  let drawing = false;
+  let lastDocPt = null;
+  let hoverPt = null;
+  let lastLiveSyncAt = 0;
+
+  const toDocCoords = (clientX, clientY) => {
+    const rect = canvas.getBoundingClientRect();
+    const nx = (clientX - rect.left) / (rect.width || 1);
+    const ny = (clientY - rect.top) / (rect.height || 1);
+    return {
+      x: Math.max(0, Math.min(PAINT_SIZE - 1, nx * PAINT_SIZE)),
+      y: Math.max(0, Math.min(PAINT_SIZE - 1, ny * PAINT_SIZE)),
+    };
+  };
+
+  const render = () => {
+    if (!ctx) return;
+    const st = getToolState();
+    ctx.clearRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
+
+    // 1. 溫潤奶油繪圖紙底色 #FBF8F1（徹底告別刺眼棋盤格，搭配極輕柔邊緣紙暈）
+    ctx.fillStyle = PAPER_BG;
+    ctx.fillRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
+
+    const paperGlow = ctx.createRadialGradient(
+      DISPLAY_SIZE * 0.5,
+      DISPLAY_SIZE * 0.46,
+      DISPLAY_SIZE * 0.14,
+      DISPLAY_SIZE * 0.5,
+      DISPLAY_SIZE * 0.5,
+      DISPLAY_SIZE * 0.68,
+    );
+    paperGlow.addColorStop(0, "rgba(255, 254, 250, 0.7)");
+    paperGlow.addColorStop(1, "rgba(236, 228, 212, 0.24)");
+    ctx.fillStyle = paperGlow;
+    ctx.fillRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
+
+    // 2. 繪製目前 2D 視圖的實際像素層（帶柔和紙面浮影讓奶油白貓也清晰立體）
+    const editCanvas = paintDoc.getViewCanvas(activeView, "edit");
+    if (editCanvas) {
+      ctx.save();
+      ctx.shadowColor = "rgba(122, 114, 104, 0.14)";
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 4;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(editCanvas, 0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
+      ctx.restore();
+    }
+
+    // 3. 暖褐插畫塗色本線稿與五官定位虛線
+    if (st.showGuides) {
+      drawTemplateOverlay(ctx, activeView, DISPLAY_SIZE, {
+        showRegions: true,
+        strokeColor: "rgba(122, 114, 104, 0.56)",
+      });
+      drawColoringBookFaceGuides(ctx, activeView, DISPLAY_SIZE);
+    }
+
+    // 4. 開啟左右對稱鏡像時顯示溫柔中軸虛線
+    if (st.mirror && (activeView === "front" || activeView === "back")) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(43, 92, 230, 0.36)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(DISPLAY_SIZE * 0.5, 16);
+      ctx.lineTo(DISPLAY_SIZE * 0.5, DISPLAY_SIZE - 16);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. 滑鼠即時筆刷虛線圓環（黑白雙描邊，深毛白毛上皆清楚可見）
+    if (hoverPt) {
+      const scale = DISPLAY_SIZE / PAINT_SIZE;
+      const hx = hoverPt.x * scale;
+      const hy = hoverPt.y * scale;
+      if (st.tool === "brush") {
+        const radius = Math.max(3, st.size * 0.5 * scale);
+        const drawRing = (cx, cy, alpha = 1) => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = "rgba(62, 56, 52, 0.82)";
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        };
+        drawRing(hx, hy, 1);
+        if (st.mirror) {
+          drawRing(DISPLAY_SIZE - hx, hy, 0.42);
+        }
+      } else {
+        ctx.save();
+        ctx.strokeStyle = "rgba(62, 56, 52, 0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(hx - 8, hy);
+        ctx.lineTo(hx + 8, hy);
+        ctx.moveTo(hx, hy - 8);
+        ctx.lineTo(hx, hy + 8);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  };
+
+  const emitHoverRegion = (pt) => {
+    if (!onHoverRegion) return;
+    if (!pt) {
+      onHoverRegion(null);
+      return;
+    }
+    const sample = paintDoc.pickColor(activeView, pt.x, pt.y);
+    onHoverRegion({
+      region: sample.region,
+      label: REGION_LABELS_ZH[sample.region] || "畫紙外圍",
+      inside: sample.inside,
+      hex: sample.hex,
+    });
+  };
+
+  const syncLiveThrottled = () => {
+    const now = performance.now();
+    if (now - lastLiveSyncAt < LIVE_SYNC_INTERVAL_MS) return;
+    lastLiveSyncAt = now;
+    paintDoc.syncLivePreview(activeView);
+    if (onStrokeLive) onStrokeLive(activeView);
+  };
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (onBeforeDraw) onBeforeDraw();
+    const pt = toDocCoords(e.clientX, e.clientY);
+    hoverPt = pt;
+    const st = getToolState();
+
+    if (st.tool === "eyedropper") {
+      const sample = paintDoc.pickColor(activeView, pt.x, pt.y);
+      if (sample.inside && onColorPicked) {
+        onColorPicked(sample.hex);
+      }
+      render();
+      return;
+    }
+
+    if (st.tool === "bucket") {
+      const filled = paintDoc.bucketFill(activeView, pt.x, pt.y, st.color, {
+        mode: st.bucketMode,
+        opacity: st.opacity,
+        mirror: st.mirror,
+        tolerance: 28,
+      });
+      if (filled) {
+        render();
+        if (onStrokeCommit) onStrokeCommit(activeView, st.color);
+      }
+      return;
+    }
+
+    drawing = true;
+    lastDocPt = pt;
+    canvas.setPointerCapture(e.pointerId);
+    paintDoc.beginStroke(activeView);
+    paintDoc.paintStroke(activeView, [pt], {
+      brush: st.brush,
+      stampId: st.stampId,
+      color: st.color,
+      size: st.size,
+      opacity: st.opacity,
+      mirror: st.mirror,
+      lockSilhouette: st.lockSilhouette,
+    });
+    paintDoc.syncLivePreview(activeView);
+    lastLiveSyncAt = performance.now();
+    render();
+    if (onStrokeLive) onStrokeLive(activeView);
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const pt = toDocCoords(e.clientX, e.clientY);
+    hoverPt = pt;
+    emitHoverRegion(pt);
+
+    if (!drawing) {
+      render();
+      return;
+    }
+
+    const st = getToolState();
+    if (st.brush === "stamp") {
+      const dist = lastDocPt ? Math.hypot(pt.x - lastDocPt.x, pt.y - lastDocPt.y) : 999;
+      if (dist < Math.max(10, st.size * 0.85)) {
+        render();
+        return;
+      }
+      paintDoc.paintStroke(activeView, [pt], {
+        brush: "stamp",
+        stampId: st.stampId,
+        color: st.color,
+        size: st.size,
+        opacity: st.opacity,
+        mirror: st.mirror,
+        lockSilhouette: st.lockSilhouette,
+      });
+      lastDocPt = pt;
+    } else {
+      const prev = lastDocPt || pt;
+      paintDoc.paintStroke(activeView, [prev, pt], {
+        brush: st.brush,
+        color: st.color,
+        size: st.size,
+        opacity: st.opacity,
+        mirror: st.mirror,
+        lockSilhouette: st.lockSilhouette,
+      });
+      lastDocPt = pt;
+    }
+
+    render();
+    syncLiveThrottled();
+  });
+
+  const finishStroke = (e) => {
+    if (!drawing) return;
+    drawing = false;
+    lastDocPt = null;
+    try {
+      canvas.releasePointerCapture(e.pointerId);
+    } catch {
+      // 忽略
+    }
+    paintDoc.commitStroke(activeView);
+    render();
+    const st = getToolState();
+    if (onStrokeCommit) onStrokeCommit(activeView, st.brush === "eraser" ? null : st.color);
+  };
+
+  canvas.addEventListener("pointerup", finishStroke);
+  canvas.addEventListener("pointercancel", finishStroke);
+  canvas.addEventListener("pointerleave", () => {
+    if (!drawing) {
+      hoverPt = null;
+      emitHoverRegion(null);
+      render();
+    }
+  });
+
+  return {
+    setView(viewId) {
+      activeView = viewId;
+      render();
+    },
+    getView() {
+      return activeView;
+    },
+    render,
+  };
+}
+
+__exp["REGION_LABELS_ZH"] = REGION_LABELS_ZH;
+__exp["createPaintCanvasView"] = createPaintCanvasView;
+
+},
 "src/core/renderer.js": function (__exp, __req) {
 // 管什麼：18 骨純白刀模貼紙 Canvas 2D 著色器，整合 8 款柔和斑紋、5 種外輪廓毛長／質感、6 款球面平衡眼型、四視圖精準貼圖與紙箱／蝴蝶／毛線球。
 // 誰呼叫：companionRuntime.js、塗裝工作室 360° 預覽與展示頁。
@@ -7866,4717 +9343,6 @@ __exp["drawBoxBack"] = drawBoxBack;
 __exp["drawBoxFront"] = drawBoxFront;
 __exp["drawCatBubbleAndParticles"] = drawCatBubbleAndParticles;
 __exp["renderStage"] = renderStage;
-
-},
-"src/core/pawAudio.js": function (__exp, __req) {
-// 管什麼：純 Web Audio API 程式合成柔音引擎（軟膠悶噗、果凍回彈、28Hz 低頻暖呼嚕、肉球開花柔振與小爪輕響；預設靜音、0 外部音檔、0 連網）。
-// 誰呼叫：pawPad.js（肉掌互動舞台右上靜音切換鈕控制）與 companionRuntime.js（擊掌輕拍音）。
-// 關鍵數值：預設 muted=true；呼嚕基頻 28Hz＋56Hz 諧波配 0.45Hz 呼吸調變；全音量克制於 0.025–0.075 避免突兀。
-
-function getAudioContextCtor() {
-  if (typeof window === "undefined") return null;
-  return window.AudioContext || window.webkitAudioContext || null;
-}
-
-function createPawAudioEngine({ muted = true } = {}) {
-  let isMuted = Boolean(muted);
-  let ctx = null;
-  let noiseBuffer = null;
-  let purrNodes = null;
-  let purrTarget = 0;
-
-  const ensureContext = () => {
-    if (isMuted) return null;
-    const Ctor = getAudioContextCtor();
-    if (!Ctor) return null;
-    if (!ctx) {
-      try {
-        ctx = new Ctor();
-      } catch {
-        return null;
-      }
-    }
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      ctx.resume().catch(() => {});
-    }
-    return ctx;
-  };
-
-  const ensureNoiseBuffer = (ac) => {
-    if (noiseBuffer && noiseBuffer.sampleRate === ac.sampleRate) return noiseBuffer;
-    const len = Math.floor(ac.sampleRate * 0.25);
-    const buf = ac.createBuffer(1, len, ac.sampleRate);
-    const data = buf.getChannelData(0);
-    // 簡易柔和粉紅感雜訊，用於模擬軟墊輕悶空氣聲
-    let b0 = 0;
-    let b1 = 0;
-    for (let i = 0; i < len; i += 1) {
-      const white = Math.random() * 2 - 1;
-      b0 = 0.92 * b0 + white * 0.08;
-      b1 = 0.72 * b1 + b0 * 0.28;
-      data[i] = b1 * 2.2;
-    }
-    noiseBuffer = buf;
-    return buf;
-  };
-
-  const ensurePurrGraph = (ac) => {
-    if (purrNodes) return purrNodes;
-    const osc1 = ac.createOscillator();
-    const osc2 = ac.createOscillator();
-    const lfo = ac.createOscillator();
-    const lfoDepth = ac.createGain();
-    const mixGain = ac.createGain();
-    const filter = ac.createBiquadFilter();
-    const outGain = ac.createGain();
-
-    // 28Hz 貓咪呼嚕主頻＋56Hz 溫潤泛音，搭配緩慢呼吸節律起伏
-    osc1.type = "triangle";
-    osc1.frequency.value = 28;
-    osc2.type = "sine";
-    osc2.frequency.value = 56;
-
-    const osc2Gain = ac.createGain();
-    osc2Gain.gain.value = 0.42;
-
-    lfo.type = "sine";
-    lfo.frequency.value = 0.48;
-    lfoDepth.gain.value = 0.24;
-
-    mixGain.gain.value = 0.76;
-    filter.type = "lowpass";
-    filter.frequency.value = 135;
-    filter.Q.value = 1.4;
-
-    outGain.gain.value = 0.0001;
-
-    osc1.connect(mixGain);
-    osc2.connect(osc2Gain);
-    osc2Gain.connect(mixGain);
-    lfo.connect(lfoDepth);
-    lfoDepth.connect(mixGain.gain);
-    mixGain.connect(filter);
-    filter.connect(outGain);
-    outGain.connect(ac.destination);
-
-    osc1.start();
-    osc2.start();
-    lfo.start();
-
-    purrNodes = { osc1, osc2, lfo, outGain };
-    return purrNodes;
-  };
-
-  const stopPurrNow = () => {
-    if (!purrNodes || !ctx) return;
-    const t = ctx.currentTime;
-    purrNodes.outGain.gain.cancelScheduledValues(t);
-    purrNodes.outGain.gain.setTargetAtTime(0.0001, t, 0.05);
-  };
-
-  const api = {
-    isMuted() {
-      return isMuted;
-    },
-
-    setMuted(next) {
-      isMuted = Boolean(next);
-      if (isMuted) {
-        purrTarget = 0;
-        stopPurrNow();
-      } else {
-        ensureContext();
-      }
-      return isMuted;
-    },
-
-    toggleMute() {
-      return api.setMuted(!isMuted);
-    },
-
-    // 按壓軟墊：柔和低沉「噗」悶音＋微空氣感
-    playSquish(intensity = 0.7) {
-      const ac = ensureContext();
-      if (!ac) return;
-      const now = ac.currentTime;
-      const amt = Math.max(0.2, Math.min(1, Number(intensity) || 0.7));
-
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      const lpf = ac.createBiquadFilter();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(190 + amt * 36, now);
-      osc.frequency.exponentialRampToValueAtTime(104, now + 0.085);
-
-      lpf.type = "lowpass";
-      lpf.frequency.value = 380;
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.052 * amt, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-
-      osc.connect(lpf);
-      lpf.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-
-      // 極輕微軟膠絨面氣流聲
-      const src = ac.createBufferSource();
-      src.buffer = ensureNoiseBuffer(ac);
-      const bpf = ac.createBiquadFilter();
-      bpf.type = "bandpass";
-      bpf.frequency.value = 310;
-      bpf.Q.value = 1.2;
-      const ng = ac.createGain();
-      ng.gain.setValueAtTime(0.0001, now);
-      ng.gain.linearRampToValueAtTime(0.016 * amt, now + 0.01);
-      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
-      src.connect(bpf);
-      bpf.connect(ng);
-      ng.connect(ac.destination);
-      src.start(now);
-      src.stop(now + 0.065);
-    },
-
-    // 鬆手果凍回彈：極柔和上揚回震微音
-    playRelease(intensity = 0.6) {
-      const ac = ensureContext();
-      if (!ac) return;
-      const now = ac.currentTime;
-      const amt = Math.max(0.2, Math.min(1, Number(intensity) || 0.6));
-
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(126, now);
-      osc.frequency.exponentialRampToValueAtTime(174, now + 0.07);
-
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.03 * amt, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
-
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.1);
-    },
-
-    // 持續 28Hz 暖呼嚕共振（0 = 靜止，1 = 滿足呼嚕）
-    setPurrLevel(level = 0) {
-      const clamped = Math.max(0, Math.min(1, Number(level) || 0));
-      purrTarget = clamped;
-      if (isMuted || clamped < 0.02) {
-        stopPurrNow();
-        return;
-      }
-      const ac = ensureContext();
-      if (!ac) return;
-      const graph = ensurePurrGraph(ac);
-      const now = ac.currentTime;
-      graph.outGain.gain.cancelScheduledValues(now);
-      graph.outGain.gain.setTargetAtTime(0.058 * clamped, now, 0.12);
-    },
-
-    // 肉球開花（Spready Toes）：溫柔微顫泛音
-    playBloom() {
-      const ac = ensureContext();
-      if (!ac) return;
-      const now = ac.currentTime;
-      const notes = [392, 523.25, 659.25];
-      notes.forEach((freq, idx) => {
-        const osc = ac.createOscillator();
-        const gain = ac.createGain();
-        const t0 = now + idx * 0.045;
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, t0);
-        gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.linearRampToValueAtTime(0.024, t0 + 0.022);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
-        osc.connect(gain);
-        gain.connect(ac.destination);
-        osc.start(t0);
-        osc.stop(t0 + 0.35);
-      });
-    },
-
-    // 長按亮爪輕聲警告／彈爪
-    playClawOut() {
-      const ac = ensureContext();
-      if (!ac) return;
-      const now = ac.currentTime;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(760, now);
-      osc.frequency.exponentialRampToValueAtTime(360, now + 0.04);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.028, now + 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.06);
-    },
-
-    // 貼玻璃擊掌輕拍音
-    playHighFive() {
-      const ac = ensureContext();
-      if (!ac) return;
-      const now = ac.currentTime;
-      const osc = ac.createOscillator();
-      const gain = ac.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(92, now + 0.09);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.055, now + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
-      osc.connect(gain);
-      gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-    },
-
-    destroy() {
-      purrTarget = 0;
-      if (purrNodes) {
-        try {
-          purrNodes.osc1.stop();
-          purrNodes.osc2.stop();
-          purrNodes.lfo.stop();
-        } catch {
-          // 忽略已停止節點
-        }
-        purrNodes = null;
-      }
-      if (ctx) {
-        try {
-          ctx.close();
-        } catch {
-          // 忽略
-        }
-        ctx = null;
-      }
-      noiseBuffer = null;
-    },
-  };
-
-  return api;
-}
-
-__exp["createPawAudioEngine"] = createPawAudioEngine;
-
-},
-"src/core/pawPad.js": function (__exp, __req) {
-// 管什麼：高肉感軟 Q 貓肉掌互動引擎（12–16 控制點可變形曲線物理、體積守恆側邊鼓脹、拖曳揉捏與欠阻尼果凍回彈、8 花色真實肉球色、肉球開花與長按亮爪、貼玻璃壓扁擊掌渲染、Shadow DOM 極簡毛玻璃舞台）。
-// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v13.mjs。
-// 關鍵數值：大掌墊 16 控制點、4 趾豆各 12 控制點；長按警告 1.13s–1.35s（220ms 微顫）、>1.35s 亮圓頭小指甲；肉球開花外張 ±18°。
-
-const { resolveCoat } = __req("src/core/coats.js");
-const { createPawAudioEngine } = __req("src/core/pawAudio.js");
-
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-const TAU = Math.PI * 2;
-
-const PAW_STAGE_W = 304;
-const PAW_STAGE_H = 314;
-const CLAW_WARN_SEC = 1.13;
-const CLAW_OUT_SEC = 1.35;
-const SPREADY_DEG = 18;
-
-// --- 色彩工具與 8 花色真實肉球色盤（含三花／賓士粉黑花豆、黑貓／暹羅黑巧摩卡暖紫光澤、自訂塗裝繼承） ---
-
-function hexToRgb(hex) {
-  if (typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return [120, 128, 142];
-  const n = Number.parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function rgbToHex(r, g, b) {
-  const c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-
-function mixHex(a, b, t) {
-  const ra = hexToRgb(a);
-  const rb = hexToRgb(b);
-  return rgbToHex(lerp(ra[0], rb[0], t), lerp(ra[1], rb[1], t), lerp(ra[2], rb[2], t));
-}
-
-function luminanceOf(hex) {
-  const [r, g, b] = hexToRgb(hex);
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-}
-
-const PINK_BEAN = {
-  top: "#FFC4D4",
-  mid: "#F492AE",
-  deep: "#CF6888",
-  flush: "rgba(255, 96, 136, 0.34)",
-  dimple: "rgba(154, 48, 82, 0.30)",
-  spec: "rgba(255, 248, 250, 0.76)",
-  rim: "#B55A77",
-};
-
-const MAUVE_BEAN = {
-  top: "#DDB0BE",
-  mid: "#BC8295",
-  deep: "#8B586B",
-  flush: "rgba(232, 114, 148, 0.30)",
-  dimple: "rgba(88, 42, 60, 0.32)",
-  spec: "rgba(255, 240, 246, 0.66)",
-  rim: "#744758",
-};
-
-const ROSE_BEAN = {
-  top: "#D89BA6",
-  mid: "#B66F7D",
-  deep: "#844856",
-  flush: "rgba(235, 110, 134, 0.30)",
-  dimple: "rgba(92, 38, 52, 0.32)",
-  spec: "rgba(255, 242, 245, 0.66)",
-  rim: "#6E3A47",
-};
-
-const MOCHA_PLUM_BEAN = {
-  top: "#6B546A",
-  mid: "#4B384C",
-  deep: "#2D2030",
-  flush: "rgba(186, 112, 168, 0.32)",
-  dimple: "rgba(18, 10, 24, 0.42)",
-  spec: "rgba(232, 206, 240, 0.48)",
-  rim: "#201524",
-};
-
-const SEAL_MOCHA_BEAN = {
-  top: "#70534B",
-  mid: "#503932",
-  deep: "#32221D",
-  flush: "rgba(196, 122, 108, 0.30)",
-  dimple: "rgba(22, 12, 10, 0.42)",
-  spec: "rgba(244, 224, 214, 0.46)",
-  rim: "#251714",
-};
-
-// 從自訂 2D 塗裝畫布前視圖中央採樣毛色，確保使用者手繪塗裝貓咪的肉掌也與身上毛色一致
-function samplePaintedFurColor(paintDoc) {
-  if (!paintDoc || !paintDoc.hasCustomEdits || typeof paintDoc.pickColor !== "function") return null;
-  const samples = [
-    paintDoc.pickColor("front", 128, 168),
-    paintDoc.pickColor("front", 108, 178),
-    paintDoc.pickColor("front", 148, 178),
-    paintDoc.pickColor("front", 128, 108),
-  ].filter((s) => s && s.inside && s.a > 200);
-  if (!samples.length) return null;
-  const avg = [0, 0, 0];
-  for (const s of samples) {
-    avg[0] += s.r;
-    avg[1] += s.g;
-    avg[2] += s.b;
-  }
-  return rgbToHex(avg[0] / samples.length, avg[1] / samples.length, avg[2] / samples.length);
-}
-
-function getPawPalette(appearance = {}, paintDoc = null) {
-  const coat = resolveCoat(appearance);
-  const id = coat.id;
-  const paintedHex = appearance?.paintEnabled !== false ? samplePaintedFurColor(paintDoc) : null;
-
-  // 預設毛皮底色（橘白／賓士採白手套；暹羅採重點深咖爪）
-  let furBase = coat.fur;
-  let furRim = coat.furRim;
-  let furShade = mixHex(coat.fur, "#1F1D24", 0.18);
-  let furStroke = coat.innerStroke || "#323D54";
-  let furSpot = null;
-  let furSpot2 = null;
-  let toes = [PINK_BEAN, PINK_BEAN, PINK_BEAN, PINK_BEAN];
-  let palm = PINK_BEAN;
-  let palmBlotch = null;
-  let webColor = "rgba(246, 152, 174, 0.42)";
-  let kind = "pink";
-
-  if (id === "cream_white") {
-    furBase = "#FFFDF7";
-    furRim = "#FFFFFF";
-    furShade = "#ECE4D8";
-    toes = [PINK_BEAN, PINK_BEAN, PINK_BEAN, PINK_BEAN];
-    palm = PINK_BEAN;
-    kind = "sakura_pink";
-  } else if (id === "ginger_tabby") {
-    // 橘白虎斑：奶油小白襪＋上方暖橘袖口＋櫻花粉肉球
-    furBase = "#FFF7EB";
-    furRim = "#FFFFFF";
-    furShade = "#EADBC6";
-    furSpot = "#EB8B38";
-    toes = [PINK_BEAN, PINK_BEAN, PINK_BEAN, PINK_BEAN];
-    palm = PINK_BEAN;
-    kind = "sakura_pink";
-  } else if (id === "jerry_blue") {
-    furBase = "#738498";
-    furRim = "#AEBDCF";
-    furShade = "#546375";
-    toes = [MAUVE_BEAN, MAUVE_BEAN, MAUVE_BEAN, MAUVE_BEAN];
-    palm = MAUVE_BEAN;
-    webColor = "rgba(202, 134, 154, 0.36)";
-    kind = "smoky_mauve";
-  } else if (id === "calico") {
-    // 三花貓：奶油白掌毛＋橘黑花斑＋粉黑混色花豆！
-    furBase = "#FAF6F0";
-    furRim = "#FFFFFF";
-    furShade = "#E4DCD0";
-    furSpot = "#E68332";
-    furSpot2 = "#2A2730";
-    toes = [PINK_BEAN, MOCHA_PLUM_BEAN, PINK_BEAN, MOCHA_PLUM_BEAN];
-    palm = PINK_BEAN;
-    palmBlotch = { color: "#433444", deep: "#2B202E", ox: 14, oy: 6, rx: 22, ry: 17 };
-    kind = "calico_mixed";
-  } else if (id === "tuxedo") {
-    // 賓士貓：雪白手套＋炭黑手腕＋粉黑混色花豆！
-    furBase = "#F8F9FB";
-    furRim = "#FFFFFF";
-    furShade = "#DCE1EA";
-    furSpot = "#1B1E28";
-    toes = [MOCHA_PLUM_BEAN, PINK_BEAN, PINK_BEAN, MOCHA_PLUM_BEAN];
-    palm = PINK_BEAN;
-    palmBlotch = { color: "#3A2D3C", deep: "#231926", ox: -15, oy: 8, rx: 20, ry: 16 };
-    kind = "tuxedo_mixed";
-  } else if (id === "silver_tabby") {
-    furBase = "#C1C8D1";
-    furRim = "#EFF3F8";
-    furShade = "#959FA9";
-    furSpot = "#444C58";
-    toes = [ROSE_BEAN, ROSE_BEAN, ROSE_BEAN, ROSE_BEAN];
-    palm = ROSE_BEAN;
-    webColor = "rgba(196, 128, 140, 0.36)";
-    kind = "dusty_rose";
-  } else if (id === "siamese") {
-    // 暹羅重點色：焦糖深爪＋深烘焙摩卡肉球
-    furBase = "#4A3329";
-    furRim = "#735446";
-    furShade = "#2E1E17";
-    furSpot = "#EDE0CA";
-    toes = [SEAL_MOCHA_BEAN, SEAL_MOCHA_BEAN, SEAL_MOCHA_BEAN, SEAL_MOCHA_BEAN];
-    palm = SEAL_MOCHA_BEAN;
-    webColor = "rgba(156, 108, 98, 0.34)";
-    kind = "mocha_seal";
-  } else if (id === "cosmic_black") {
-    furBase = "#151A2B";
-    furRim = "#384B82";
-    furShade = "#0B0E18";
-    toes = [MOCHA_PLUM_BEAN, MOCHA_PLUM_BEAN, MOCHA_PLUM_BEAN, MOCHA_PLUM_BEAN];
-    palm = MOCHA_PLUM_BEAN;
-    webColor = "rgba(136, 92, 134, 0.34)";
-    kind = "mocha_plum";
-  } else {
-    // custom 花色依毛色明度自然派生真實肉球色
-    const lum = luminanceOf(coat.fur);
-    furBase = coat.fur;
-    furRim = coat.furRim;
-    furShade = mixHex(coat.fur, "#181B28", 0.22);
-    const bean = lum > 0.62 ? PINK_BEAN : lum > 0.32 ? MAUVE_BEAN : MOCHA_PLUM_BEAN;
-    toes = [bean, bean, bean, bean];
-    palm = bean;
-    kind = lum > 0.62 ? "custom_pink" : lum > 0.32 ? "custom_mauve" : "custom_mocha";
-  }
-
-  // 若使用者啟用自訂 2D 塗裝，繼承塗裝底毛色
-  if (paintedHex) {
-    furBase = paintedHex;
-    furRim = mixHex(paintedHex, "#FFFFFF", 0.35);
-    furShade = mixHex(paintedHex, "#1E2232", 0.22);
-    furStroke = mixHex(paintedHex, "#1B2030", 0.64);
-    furSpot = null;
-    furSpot2 = null;
-  }
-
-  return {
-    id,
-    kind,
-    furBase,
-    furRim,
-    furShade,
-    furStroke,
-    furSpot,
-    furSpot2,
-    toes,
-    palm,
-    palmBlotch,
-    webColor,
-    isDarkFur: luminanceOf(furBase) < 0.24,
-  };
-}
-
-// --- 12–16 控制點軟 Q 肉球幾何生成（三葉愛心大掌墊 ＋ 4 顆飽滿橢圓趾豆） ---
-
-function buildClosedContourPoints(sampleFn, count) {
-  const pts = [];
-  for (let i = 0; i < count; i += 1) {
-    const theta = (TAU * i) / count;
-    const { x, y } = sampleFn(theta);
-    pts.push({
-      theta,
-      rx: x,
-      ry: y,
-      nx: 0,
-      ny: 0,
-      dx: 0,
-      dy: 0,
-      vx: 0,
-      vy: 0,
-    });
-  }
-  // 依相鄰弦切線計算精準單位外法線（順時針螢幕座標系下右手法線朝外）
-  for (let i = 0; i < count; i += 1) {
-    const prev = pts[(i - 1 + count) % count];
-    const next = pts[(i + 1) % count];
-    const tx = next.rx - prev.rx;
-    const ty = next.ry - prev.ry;
-    const len = Math.hypot(tx, ty) || 1;
-    // 螢幕 Y 向下、theta 順時針增加：外法線為 (ty, -tx)
-    let nx = ty / len;
-    let ny = -tx / len;
-    if (nx * pts[i].rx + ny * pts[i].ry < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
-    pts[i].nx = nx;
-    pts[i].ny = ny;
-  }
-  return pts;
-}
-
-// 經典貓咪大掌墊輪廓：上中飽滿主圓峰＋下左右兩片豐潤肉瓣（16 個控制點）
-function createPalmContour(rx = 48, ry = 37) {
-  return buildClosedContourPoints((theta) => {
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
-    // 上峰 (-π/2) 微收聚、下半左右兩葉 (+0.26π 與 +0.74π) 外擴、底心 (+π/2) 微凹成柔美三葉心形
-    const upperPeak = Math.exp(-Math.pow((s + 1) * 1.35, 2)) * 0.14;
-    const lowerLobes = Math.max(0, s) * Math.pow(Math.abs(c), 1.15) * 0.28;
-    const bottomIndent = Math.exp(-Math.pow(c * 3.1, 2)) * Math.max(0, s) * 0.19;
-    const shoulderTuck = Math.exp(-Math.pow((s + 0.35) * 2.2, 2)) * 0.06;
-    const scaleX = 1 + lowerLobes - shoulderTuck;
-    const scaleY = 1 + upperPeak - bottomIndent + lowerLobes * 0.25;
-    return {
-      x: c * rx * scaleX,
-      y: s * ry * scaleY,
-    };
-  }, 16);
-}
-
-// 飽滿貓趾豆輪廓：微卵形上潤下圓（12 個控制點）
-function createToeContour(rx = 18.5, ry = 23.5) {
-  return buildClosedContourPoints((theta) => {
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
-    // 下半略飽滿、頂端溫潤微收
-    const plumpBot = 1 + 0.08 * s;
-    return {
-      x: c * rx * plumpBot,
-      y: s * ry,
-    };
-  }, 12);
-}
-
-function createPadEntity({ id, kind, index, cx, cy, rx, ry, angle, spreadSign, spreadWeight, points }) {
-  return {
-    id,
-    kind,
-    index,
-    baseCx: cx,
-    baseCy: cy,
-    cx,
-    cy,
-    rx,
-    ry,
-    baseAngle: angle,
-    angle,
-    spreadSign,
-    spreadWeight,
-    points,
-    // 整體重心剪力位移與速度（拖曳揉捏＋果凍整體微晃）
-    ox: 0,
-    oy: 0,
-    ovx: 0,
-    ovy: 0,
-    // 按壓／懸停／充血動態量
-    hover: 0,
-    pressure: 0,
-    targetPressure: 0,
-    pressLocalX: 0,
-    pressLocalY: 0,
-    coupledPushX: 0,
-    coupledPushY: 0,
-    coupledBulge: 0,
-    bulgeScale: 1,
-  };
-}
-
-// 建立 0 DOM 依賴的軟 Q 貓肉掌物理狀態（基準畫布 304×314）
-function createPawPhysicsState() {
-  const palm = createPadEntity({
-    id: "palm",
-    kind: "palm",
-    index: -1,
-    cx: 152,
-    cy: 204,
-    rx: 49,
-    ry: 37,
-    angle: 0,
-    spreadSign: 0,
-    spreadWeight: 0,
-    points: createPalmContour(49, 37),
-  });
-
-  // 4 顆飽滿貓趾豆弧形排列（外左、內左、內右、外右）
-  const toeSpecs = [
-    { id: "toe0", index: 0, cx: 74, cy: 146, rx: 18.2, ry: 23.2, angle: -0.44, spreadSign: -1, spreadWeight: 1.0 },
-    { id: "toe1", index: 1, cx: 121, cy: 108, rx: 19.2, ry: 24.8, angle: -0.14, spreadSign: -1, spreadWeight: 0.45 },
-    { id: "toe2", index: 2, cx: 183, cy: 108, rx: 19.2, ry: 24.8, angle: 0.14, spreadSign: 1, spreadWeight: 0.45 },
-    { id: "toe3", index: 3, cx: 230, cy: 146, rx: 18.2, ry: 23.2, angle: 0.44, spreadSign: 1, spreadWeight: 1.0 },
-  ];
-
-  const toes = toeSpecs.map((sp) =>
-    createPadEntity({
-      ...sp,
-      kind: "toe",
-      points: createToeContour(sp.rx, sp.ry),
-    }),
-  );
-
-  return {
-    w: PAW_STAGE_W,
-    h: PAW_STAGE_H,
-    time: 0,
-    palm,
-    toes,
-    pads: [palm, ...toes],
-    pointer: {
-      x: 152,
-      y: 165,
-      inside: false,
-      down: false,
-      activePadId: null,
-      hoverPadId: null,
-      downX: 0,
-      downY: 0,
-      lastX: 0,
-      lastY: 0,
-      velX: 0,
-      velY: 0,
-    },
-    // 肉球開花（Spready Toes）狀態
-    strokeTracker: {
-      toes: new Set(),
-      windowTimer: 0,
-    },
-    bloomTimer: 0,
-    bloomAmount: 0,
-    bloomVel: 0,
-    // 長按微顫警告＋圓頭小指甲
-    holdPadId: null,
-    holdDuration: 0,
-    clawWarn: false,
-    clawActive: false,
-    clawExtend: 0,
-    clawVel: 0,
-    recoilY: 0,
-    recoilVel: 0,
-    tremorAmp: 0,
-    // 柔波紋（接觸波紋與開花呼嚕波）
-    ripples: [],
-  };
-}
-
-function worldToPadLocal(pad, wx, wy) {
-  const dx = wx - (pad.cx + pad.ox);
-  const dy = wy - (pad.cy + pad.oy);
-  const c = Math.cos(-pad.angle);
-  const s = Math.sin(-pad.angle);
-  return {
-    x: dx * c - dy * s,
-    y: dx * s + dy * c,
-  };
-}
-
-function findHitPad(state, wx, wy, padMargin = 6) {
-  // 優先檢查 4 趾豆再檢查大掌墊，避免交界誤判
-  for (let i = state.pads.length - 1; i >= 0; i -= 1) {
-    const pad = state.pads[i];
-    const loc = worldToPadLocal(pad, wx, wy);
-    const nx = loc.x / (pad.rx + padMargin);
-    const ny = loc.y / (pad.ry + padMargin);
-    if (nx * nx + ny * ny <= 1.06) return pad;
-  }
-  return null;
-}
-
-function registerToeStroke(state, toeId) {
-  if (!toeId || !toeId.startsWith("toe")) return false;
-  state.strokeTracker.windowTimer = 1.55;
-  state.strokeTracker.toes.add(toeId);
-  // 連續輕掃 3–4 顆不同趾豆立刻觸發肉球開花！
-  if (state.strokeTracker.toes.size >= 3) {
-    state.strokeTracker.toes.clear();
-    state.bloomTimer = Math.max(state.bloomTimer, 1.85);
-    state.ripples.push({
-      x: state.palm.cx,
-      y: state.palm.cy - 22,
-      r: 22,
-      maxR: 138,
-      life: 0.9,
-      maxLife: 0.9,
-      kind: "bloom",
-    });
-    return true;
-  }
-  return false;
-}
-
-function triggerSpreadyToes(state, duration = 1.9) {
-  state.bloomTimer = Math.max(state.bloomTimer, duration);
-  state.ripples.push({
-    x: state.palm.cx,
-    y: state.palm.cy - 22,
-    r: 24,
-    maxR: 138,
-    life: 0.9,
-    maxLife: 0.9,
-    kind: "bloom",
-  });
-}
-
-function pointerDownPaw(state, x, y) {
-  const p = state.pointer;
-  p.x = x;
-  p.y = y;
-  p.inside = true;
-  p.down = true;
-  p.downX = x;
-  p.downY = y;
-  p.lastX = x;
-  p.lastY = y;
-  p.velX = 0;
-  p.velY = 0;
-
-  const hit = findHitPad(state, x, y, 7);
-  p.activePadId = hit ? hit.id : null;
-  p.hoverPadId = p.activePadId;
-  state.holdPadId = p.activePadId;
-  state.holdDuration = 0;
-  state.clawWarn = false;
-  state.clawActive = false;
-
-  const events = [];
-  if (hit) {
-    const loc = worldToPadLocal(hit, x, y);
-    hit.pressLocalX = clamp(loc.x, -hit.rx * 0.85, hit.rx * 0.85);
-    hit.pressLocalY = clamp(loc.y, -hit.ry * 0.85, hit.ry * 0.85);
-    hit.targetPressure = 1;
-
-    // 瞬間按下軟 Q 衝量：接觸點局部內凹＋周圍外膨（體積守恆初始脈衝）
-    for (const pt of hit.points) {
-      const dist = Math.hypot(pt.rx - hit.pressLocalX, pt.ry - hit.pressLocalY);
-      const nearContact = Math.exp(-Math.pow(dist / (Math.min(hit.rx, hit.ry) * 0.62), 2));
-      const indent = nearContact * 28;
-      const sideBulge = (1 - nearContact * 0.55) * 44;
-      pt.vx += pt.nx * (sideBulge - indent);
-      pt.vy += pt.ny * (sideBulge - indent);
-    }
-
-    // 接觸柔波紋
-    state.ripples.push({
-      x,
-      y,
-      r: 5,
-      maxR: 36,
-      life: 0.42,
-      maxLife: 0.42,
-      kind: "touch",
-    });
-
-    if (hit.kind === "toe" && registerToeStroke(state, hit.id)) {
-      events.push("bloom");
-    }
-    events.push("squish");
-  }
-  return events;
-}
-
-function pointerMovePaw(state, x, y, dtHint = 0.016) {
-  const p = state.pointer;
-  const safeDt = Math.max(0.004, Math.min(0.05, dtHint));
-  const dx = x - p.lastX;
-  const dy = y - p.lastY;
-  p.velX = lerp(p.velX, dx / safeDt, 0.45);
-  p.velY = lerp(p.velY, dy / safeDt, 0.45);
-  p.lastX = x;
-  p.lastY = y;
-  p.x = x;
-  p.y = y;
-  p.inside = true;
-
-  const events = [];
-  const hit = findHitPad(state, x, y, 7);
-  const prevHover = p.hoverPadId;
-  p.hoverPadId = hit ? hit.id : null;
-
-  // 滑鼠輕掃過不同趾豆（即使未按下或輕按拖曳皆可累積掃描觸發開花！）
-  if (hit && hit.kind === "toe" && hit.id !== prevHover) {
-    if (registerToeStroke(state, hit.id)) {
-      events.push("bloom");
-    }
-  }
-
-  if (p.down) {
-    // 若拖曳移動距離明顯，進入揉捏剪切而非原地死按
-    const moveDist = Math.hypot(dx, dy);
-    if (hit && hit.id !== p.activePadId && moveDist > 1.5) {
-      // 滑入另一顆肉球：原肉球軟彈回震，新肉球順滑接手按壓
-      const oldPad = state.pads.find((pd) => pd.id === p.activePadId);
-      if (oldPad) {
-        oldPad.targetPressure = 0;
-        applyReleaseJellyImpulse(oldPad);
-      }
-      p.activePadId = hit.id;
-      state.holdPadId = hit.id;
-      state.holdDuration = 0;
-      state.clawWarn = false;
-      if (state.clawActive) {
-        state.clawActive = false;
-        events.push("claw_in");
-      }
-      events.push("squish");
-    }
-
-    const activePad = state.pads.find((pd) => pd.id === p.activePadId);
-    if (activePad) {
-      const loc = worldToPadLocal(activePad, x, y);
-      activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.9, activePad.rx * 0.9);
-      activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.9, activePad.ry * 0.9);
-      activePad.targetPressure = 1;
-
-      // 拖曳揉捏剪切力：肉球帶著微黏滯彈性跟著指腹方向偏移！
-      const shearLim = activePad.kind === "palm" ? 13.5 : 10.5;
-      activePad.ovx += clamp(dx * 16, -240, 240);
-      activePad.ovy += clamp(dy * 16, -240, 240);
-      activePad.ox = clamp(activePad.ox, -shearLim, shearLim);
-      activePad.oy = clamp(activePad.oy, -shearLim, shearLim);
-
-      // 揉捏時拖曳速度較快會把長按死壓計時減緩，讓溫柔畫圓揉捏享受呼嚕不誤觸亮爪
-      if (moveDist > 2.2) {
-        state.holdDuration = Math.max(0, state.holdDuration - safeDt * 1.45);
-      }
-    }
-  }
-
-  return events;
-}
-
-function applyReleaseJellyImpulse(pad) {
-  // 鬆手瞬間卸載壓力並施放欠阻尼果凍 Q 彈反衝，產生 1.5–2 次明顯果凍回彈抖動！
-  pad.pressure *= 0.28;
-  for (const pt of pad.points) {
-    pt.vx += -pt.nx * 78 + (Math.random() - 0.5) * 8;
-    pt.vy += -pt.ny * 78 + (Math.random() - 0.5) * 8;
-  }
-  pad.ovx *= 1.24;
-  pad.ovy *= 1.24;
-}
-
-function pointerUpPaw(state) {
-  const p = state.pointer;
-  const events = [];
-  const activePad = state.pads.find((pd) => pd.id === p.activePadId);
-  if (activePad) {
-    activePad.targetPressure = 0;
-    applyReleaseJellyImpulse(activePad);
-    events.push("release");
-  }
-  p.down = false;
-  p.activePadId = null;
-  state.holdPadId = null;
-  state.holdDuration = 0;
-  state.clawWarn = false;
-  if (state.clawActive) {
-    state.clawActive = false;
-    events.push("claw_in");
-  }
-  return events;
-}
-
-function pointerLeavePaw(state) {
-  const events = state.pointer.down ? pointerUpPaw(state) : [];
-  state.pointer.inside = false;
-  state.pointer.hoverPadId = null;
-  return events;
-}
-
-// 步進全部 64 個軟組織控制點彈簧、體積守恆鼓脹、跨豆連動、開花與長按亮爪狀態
-function stepPawPhysics(state, rawDt) {
-  const dt = clamp(rawDt, 0.001, 0.033);
-  state.time += dt;
-  const events = [];
-
-  // 1) 輕掃開花追蹤窗衰減
-  if (state.strokeTracker.windowTimer > 0) {
-    state.strokeTracker.windowTimer = Math.max(0, state.strokeTracker.windowTimer - dt);
-    if (state.strokeTracker.windowTimer === 0) {
-      state.strokeTracker.toes.clear();
-    }
-  }
-
-  // 2) 肉球開花（Spready Toes）彈簧
-  if (state.bloomTimer > 0) {
-    state.bloomTimer = Math.max(0, state.bloomTimer - dt);
-  }
-  const targetBloom = state.bloomTimer > 0 ? 1 : 0;
-  state.bloomVel += ((targetBloom - state.bloomAmount) * 145 - state.bloomVel * 13.5) * dt;
-  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.18);
-
-  // 3) 長按同一顆肉球 > 1.13s 微顫警告 → > 1.35s 亮圓頭小指甲＋微縮抗議
-  if (state.pointer.down && state.holdPadId) {
-    state.holdDuration += dt;
-    if (!state.clawWarn && state.holdDuration >= CLAW_WARN_SEC) {
-      state.clawWarn = true;
-      events.push("claw_warn");
-    }
-    if (!state.clawActive && state.holdDuration >= CLAW_OUT_SEC) {
-      state.clawActive = true;
-      state.recoilVel += 88;
-      events.push("claw_out");
-    }
-  } else {
-    state.holdDuration = 0;
-    state.clawWarn = false;
-    state.clawActive = false;
-  }
-
-  const targetClaw = state.clawActive ? 1 : 0;
-  state.clawVel += ((targetClaw - state.clawExtend) * 320 - state.clawVel * 20) * dt;
-  state.clawExtend = clamp(state.clawExtend + state.clawVel * dt, 0, 1.12);
-
-  const targetRecoil = state.clawActive ? 9.5 : 0;
-  state.recoilVel += ((targetRecoil - state.recoilY) * 190 - state.recoilVel * 16) * dt;
-  state.recoilY = clamp(state.recoilY + state.recoilVel * dt, -3, 14);
-
-  const targetTremor = state.clawActive ? 1.1 : state.clawWarn ? 1.65 : 0;
-  state.tremorAmp = lerp(state.tremorAmp, targetTremor, clamp(dt * 18, 0, 1));
-
-  // 4) 更新 4 顆趾豆因開花外展（±18°）與整體微縮之基礎定位
-  const spreadRad = (SPREADY_DEG * Math.PI) / 180;
-  const pivotX = state.palm.baseCx;
-  const pivotY = state.palm.baseCy + 4;
-  for (const toe of state.toes) {
-    const dAng = toe.spreadSign * spreadRad * toe.spreadWeight * state.bloomAmount;
-    const radialStretch = 1 + 0.105 * state.bloomAmount * (0.65 + 0.35 * toe.spreadWeight);
-    const vx = (toe.baseCx - pivotX) * radialStretch;
-    const vy = (toe.baseCy - pivotY) * radialStretch;
-    const ca = Math.cos(dAng);
-    const sa = Math.sin(dAng);
-    toe.cx = pivotX + (vx * ca - vy * sa);
-    toe.cy = pivotY + (vx * sa + vy * ca);
-    toe.angle = toe.baseAngle + dAng * 1.08;
-  }
-
-  // 5) 跨肉球連動擠壓：壓大掌墊時周圍 4 趾向外微推微脹；壓趾豆時微推鄰近肉球
-  for (const pad of state.pads) {
-    pad.coupledPushX = 0;
-    pad.coupledPushY = 0;
-    pad.coupledBulge = 0;
-  }
-  const activePad = state.pads.find((pd) => pd.id === state.pointer.activePadId);
-  if (activePad && activePad.pressure > 0.02) {
-    for (const other of state.pads) {
-      if (other === activePad) continue;
-      const dx = other.cx - activePad.cx;
-      const dy = other.cy - activePad.cy;
-      const dist = Math.hypot(dx, dy) || 1;
-      if (activePad.kind === "palm") {
-        // 按大掌墊 → 4 顆趾豆同步向外推開 4.2px 並微微膨脹！
-        const push = 4.4 * activePad.pressure;
-        other.coupledPushX += (dx / dist) * push;
-        other.coupledPushY += (dy / dist) * push;
-        other.coupledBulge += 0.065 * activePad.pressure;
-      } else if (dist < 105) {
-        const falloff = clamp(1 - dist / 105, 0, 1);
-        const push = 3.2 * falloff * activePad.pressure;
-        other.coupledPushX += (dx / dist) * push;
-        other.coupledPushY += (dy / dist) * push;
-        other.coupledBulge += 0.04 * falloff * activePad.pressure;
-      }
-    }
-  }
-
-  // 6) 更新每顆肉球的懸停隆起、壓力漸變、重心揉捏彈簧與 12–16 控制點軟組織物理
-  for (const pad of state.pads) {
-    const isHover = state.pointer.inside && state.pointer.hoverPadId === pad.id;
-    const isPressed = state.pointer.down && state.pointer.activePadId === pad.id;
-    pad.targetPressure = isPressed ? 1 : 0;
-
-    pad.hover = lerp(pad.hover, isHover ? 1 : 0, clamp(dt * 12, 0, 1));
-    // 鬆手時接觸力瞬間釋放（dt * 36），讓軟組織慣性自由彈出真實果凍回震！
-    pad.pressure = lerp(pad.pressure, pad.targetPressure, clamp(dt * (isPressed ? 20 : 36), 0, 1));
-
-    // 重心揉捏位移欠阻尼彈簧（鬆手後 Q 彈回原位）
-    const targetOx = pad.coupledPushX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.04, -2.2, 2.2) : 0);
-    const targetOy = pad.coupledPushY + (isHover && !isPressed ? -1.6 : 0);
-    pad.ovx += ((targetOx - pad.ox) * 205 - pad.ovx * 9.2) * dt;
-    pad.ovy += ((targetOy - pad.oy) * 205 - pad.ovy * 9.2) * dt;
-    pad.ox = clamp(pad.ox + pad.ovx * dt, -15, 15);
-    pad.oy = clamp(pad.oy + pad.ovy * dt, -15, 15);
-
-    const pts = pad.points;
-    const n = pts.length;
-    const minR = Math.min(pad.rx, pad.ry);
-    const hoverLift = pad.hover * (1 - pad.pressure) * 1.45;
-    // 體積守恆基礎膨脹量：主壓高達 +16.5%，連動膨脹約 +6.5%
-    const volumeExpansion = pad.pressure * (pad.kind === "palm" ? 7.6 : 4.2) + pad.coupledBulge * minR * 0.55;
-
-    // 欠阻尼果凍係數（ζ ≈ 0.28，鬆手有 1.5–2 次明顯 Q 彈麻糬回震！）
-    const springK = pad.kind === "palm" ? 235 : 260;
-    const dampingC = pad.kind === "palm" ? 8.4 : 9.2;
-    const neighborK = 68;
-
-    for (let i = 0; i < n; i += 1) {
-      const pt = pts[i];
-      const prev = pts[(i - 1 + n) % n];
-      const next = pts[(i + 1) % n];
-
-      let targetDx = pt.nx * hoverLift;
-      let targetDy = pt.ny * hoverLift;
-
-      if (pad.pressure > 0.01) {
-        // 離按壓點越近的邊緣產生「局部壓陷凹窩」，而其餘側邊產生「體積守恆向外鼓脹」！
-        const distToPress = Math.hypot(pt.rx - pad.pressLocalX, pt.ry - pad.pressLocalY);
-        const rimFocus = Math.exp(-Math.pow(distToPress / (minR * 0.68), 2));
-        const pressRadiusNorm = clamp(Math.hypot(pad.pressLocalX / pad.rx, pad.pressLocalY / pad.ry), 0, 1);
-        // 按壓在邊緣附近時局部凹陷最強；按壓在正中央時四周均勻飽滿鼓脹
-        const localIndent = rimFocus * (0.28 + 0.72 * pressRadiusNorm) * (pad.kind === "palm" ? 8.2 : 4.6) * pad.pressure;
-        const sideCompensate = (1 + 0.35 * (1 - rimFocus)) * volumeExpansion;
-        const netNormal = sideCompensate - localIndent;
-        targetDx += pt.nx * netNormal;
-        targetDy += pt.ny * netNormal;
-      } else if (pad.coupledBulge > 0.005) {
-        targetDx += pt.nx * volumeExpansion;
-        targetDy += pt.ny * volumeExpansion;
-      }
-
-      // 相鄰控制點表皮張力耦合，確保輪廓始終如Q彈麻糬般滑順不出現尖角
-      const nbDx = (prev.dx + next.dx) * 0.5 - pt.dx;
-      const nbDy = (prev.dy + next.dy) * 0.5 - pt.dy;
-
-      const fx = (targetDx - pt.dx) * springK + nbDx * neighborK - pt.vx * dampingC;
-      const fy = (targetDy - pt.dy) * springK + nbDy * neighborK - pt.vy * dampingC;
-      pt.vx += fx * dt;
-      pt.vy += fy * dt;
-    }
-
-    for (let i = 0; i < n; i += 1) {
-      const pt = pts[i];
-      pt.dx = clamp(pt.dx + pt.vx * dt, -18, 18);
-      pt.dy = clamp(pt.dy + pt.vy * dt, -18, 18);
-    }
-  }
-
-  // 7) 柔波紋更新
-  for (let i = state.ripples.length - 1; i >= 0; i -= 1) {
-    const rp = state.ripples[i];
-    rp.life -= dt;
-    const prog = 1 - Math.max(0, rp.life / rp.maxLife);
-    rp.r = lerp(rp.kind === "bloom" ? 22 : 5, rp.maxR, 1 - Math.pow(1 - prog, 2.2));
-    if (rp.life <= 0) state.ripples.splice(i, 1);
-  }
-
-  // 計算同步給旁邊 18 骨活貓的即時狀態
-  let mood = "idle";
-  let pressure = 0;
-  if (state.clawActive) {
-    mood = "claw";
-    pressure = 1;
-  } else if (state.bloomAmount > 0.25) {
-    mood = "bloom";
-    pressure = Math.max(0.65, activePad ? activePad.pressure : 0);
-  } else if (state.pointer.down && activePad) {
-    mood = "squish";
-    pressure = activePad.pressure;
-  } else if (state.pointer.inside && state.pointer.hoverPadId) {
-    mood = "hover";
-    pressure = 0.15;
-  }
-
-  return {
-    events,
-    sync: {
-      mood,
-      pressure,
-      hoverPadId: state.pointer.hoverPadId,
-      activePadId: state.pointer.activePadId,
-      bloomAmount: state.bloomAmount,
-      clawWarn: state.clawWarn,
-      clawActive: state.clawActive,
-      clawExtend: state.clawExtend,
-      localCursorX: state.pointer.x,
-      localCursorY: state.pointer.y,
-    },
-  };
-}
-
-// 供單元測試量測單顆肉球之實時包圍寬高、面積與局部形變量
-function computePadMetrics(pad) {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  let restMinX = Infinity;
-  let restMaxX = -Infinity;
-  let maxOutwardDisp = 0;
-  let maxInwardDisp = 0;
-
-  for (const pt of pad.points) {
-    const x = pt.rx + pt.dx;
-    const y = pt.ry + pt.dy;
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (pt.rx < restMinX) restMinX = pt.rx;
-    if (pt.rx > restMaxX) restMaxX = pt.rx;
-    const projN = pt.dx * pt.nx + pt.dy * pt.ny;
-    if (projN > maxOutwardDisp) maxOutwardDisp = projN;
-    if (projN < maxInwardDisp) maxInwardDisp = projN;
-  }
-
-  const width = maxX - minX;
-  const restWidth = restMaxX - restMinX;
-  return {
-    width,
-    restWidth,
-    widthRatio: restWidth > 0 ? width / restWidth : 1,
-    height: maxY - minY,
-    maxOutwardDisp,
-    maxInwardDisp,
-    offsetX: pad.ox,
-    offsetY: pad.oy,
-    pressure: pad.pressure,
-  };
-}
-
-// --- Canvas 2D 高肉感繪製器 ---
-
-function traceClosedSmoothPoints(ctx, pts) {
-  const n = pts.length;
-  if (n < 3) return;
-  const firstMidX = (pts[n - 1].x + pts[0].x) * 0.5;
-  const firstMidY = (pts[n - 1].y + pts[0].y) * 0.5;
-  ctx.beginPath();
-  ctx.moveTo(firstMidX, firstMidY);
-  for (let i = 0; i < n; i += 1) {
-    const cur = pts[i];
-    const next = pts[(i + 1) % n];
-    ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) * 0.5, (cur.y + next.y) * 0.5);
-  }
-  ctx.closePath();
-}
-
-// 繪製可愛圓潤半透明貓小爪（長按 >1.35s 從趾尖毛縫滑出，清晰探出毛緣上方、圓頭無銳刺！）
-function drawCuteClaw(ctx, toe, extend, inkColor) {
-  if (extend <= 0.02) return;
-  const len = 22 * extend;
-  const baseW = 7.4 * (0.72 + 0.28 * extend);
-  // 精準對準各趾毛峰頂緣（毛緣約在 toe 中心上方 34px），讓小指甲半截自然探出毛縫！
-  const sheathOffset = toe.ry + 11.5;
-
-  ctx.save();
-  ctx.translate(toe.cx + toe.ox * 0.55, toe.cy + toe.oy * 0.55);
-  ctx.rotate(toe.angle);
-  ctx.translate(0, -sheathOffset);
-
-  // 可愛小毛縫口袋陰影（表現指甲從肉趾毛鞘滑出的立體感）
-  ctx.fillStyle = "rgba(42, 34, 48, 0.30)";
-  ctx.beginPath();
-  ctx.ellipse(0, 2.2, baseW * 0.92, 2.8, 0, 0, TAU);
-  ctx.fill();
-
-  // 圓潤珠光象牙白半透明小彎爪（柔和圓頭、帶暖粉根部透光，可愛抗議毫不尖銳）
-  const g = ctx.createLinearGradient(-baseW * 0.4, -len, baseW * 0.4, 3);
-  g.addColorStop(0, "rgba(255, 255, 252, 0.98)");
-  g.addColorStop(0.58, "rgba(249, 240, 232, 0.95)");
-  g.addColorStop(1, "rgba(232, 206, 204, 0.92)");
-  ctx.fillStyle = g;
-  ctx.strokeStyle = inkColor;
-  ctx.lineWidth = 1.45;
-  ctx.lineJoin = "round";
-  ctx.beginPath();
-  ctx.moveTo(-baseW * 0.52, 2.0);
-  ctx.bezierCurveTo(-baseW * 0.56, -len * 0.48, -baseW * 0.36, -len * 0.88, -1.3, -len);
-  ctx.quadraticCurveTo(0.4, -len - 2.6, 2.1, -len + 0.4);
-  ctx.bezierCurveTo(baseW * 0.46, -len * 0.72, baseW * 0.56, -len * 0.36, baseW * 0.52, 2.0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // 珠光絲滑高光弧
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-  ctx.lineWidth = 1.4;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(-1.3, -len * 0.22);
-  ctx.quadraticCurveTo(-1.6, -len * 0.62, -0.3, -len * 0.84);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawSquishyPad(ctx, pad, beanStyle, blotch, pointerLocal, inkStroke) {
-  ctx.save();
-  ctx.translate(pad.cx + pad.ox, pad.cy + pad.oy);
-  ctx.rotate(pad.angle);
-
-  const deformed = pad.points.map((pt) => ({
-    x: pt.rx + pt.dx,
-    y: pt.ry + pt.dy,
-  }));
-
-  // 1) 柔軟毛窩包覆陰影（讓肉球厚實地深嵌在鬆軟貓毛裡，呈現豐潤麻糬立體度）
-  ctx.save();
-  ctx.translate(0, 4.0 - pad.pressure * 1.6);
-  traceClosedSmoothPoints(ctx, deformed);
-  ctx.fillStyle = "rgba(38, 24, 42, 0.18)";
-  ctx.fill();
-  ctx.restore();
-
-  // 2) 主脂肪墊立體多層漸層（上左奶油柔亮、中段飽滿彈潤、下緣厚實暖深）
-  traceClosedSmoothPoints(ctx, deformed);
-  const gX = -pad.rx * 0.24 + pad.hover * clamp(pointerLocal.x * 0.12, -5, 5);
-  const gY = -pad.ry * 0.36 + pad.pressure * 4.5;
-  const rad = Math.max(pad.rx, pad.ry) * 1.32;
-  const baseGrad = ctx.createRadialGradient(gX, gY, rad * 0.06, 0, pad.ry * 0.18, rad);
-  baseGrad.addColorStop(0, beanStyle.top);
-  baseGrad.addColorStop(0.52, beanStyle.mid);
-  baseGrad.addColorStop(0.88, beanStyle.deep);
-  baseGrad.addColorStop(1, beanStyle.rim);
-  ctx.fillStyle = baseGrad;
-  ctx.fill();
-
-  // 3) 裁切於變形肉球內部之細節層（三花／賓士花斑、次表面暖紅充血、深陷有機指腹凹窩、動態滑動絲絨高光）
-  ctx.save();
-  traceClosedSmoothPoints(ctx, deformed);
-  ctx.clip();
-
-  // 三花／賓士大掌墊不對稱雙色花斑
-  if (blotch) {
-    const bg = ctx.createRadialGradient(blotch.ox - 4, blotch.oy - 4, 2, blotch.ox, blotch.oy, blotch.rx * 1.25);
-    bg.addColorStop(0, blotch.color);
-    bg.addColorStop(1, blotch.deep);
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.ellipse(blotch.ox, blotch.oy, blotch.rx, blotch.ry, 0.25, 0, TAU);
-    ctx.fill();
-  }
-
-  // 次表面暖紅充血光澤（按壓時整顆肉球邊緣脂肪透出溫潤暖粉紅光！）
-  if (pad.pressure > 0.03) {
-    const flushGrad = ctx.createRadialGradient(
-      pad.pressLocalX,
-      pad.pressLocalY,
-      rad * 0.14,
-      pad.pressLocalX,
-      pad.pressLocalY,
-      rad * 1.05,
-    );
-    flushGrad.addColorStop(0, "rgba(255, 118, 152, 0)");
-    flushGrad.addColorStop(0.48, beanStyle.flush);
-    flushGrad.addColorStop(0.82, beanStyle.flush);
-    flushGrad.addColorStop(1, "rgba(255, 96, 136, 0)");
-    ctx.globalAlpha = clamp(pad.pressure * 1.15, 0, 1);
-    ctx.fillStyle = flushGrad;
-    ctx.fillRect(-pad.rx * 1.8, -pad.ry * 1.8, pad.rx * 3.6, pad.ry * 3.6);
-    ctx.globalAlpha = 1;
-  }
-
-  // 指腹按壓有機凹窩（Shape-from-Shading：柔和橢圓深陷暗暈＋下緣飽滿受光膨脹唇，完全無生硬標靶圈！）
-  if (pad.pressure > 0.04) {
-    const dimpleRx = (pad.kind === "palm" ? 26 : 14.5) * (0.82 + 0.18 * pad.pressure);
-    const dimpleRy = dimpleRx * 0.82;
-    const dx = pad.pressLocalX;
-    const dy = pad.pressLocalY;
-
-    ctx.save();
-    ctx.translate(dx, dy);
-    ctx.scale(1, dimpleRy / dimpleRx);
-    // 深陷中心柔和暗影（上緣偏深模擬光線由上左照入凹坑）
-    const dGrad = ctx.createRadialGradient(-dimpleRx * 0.18, -dimpleRx * 0.22, dimpleRx * 0.06, 0, 0, dimpleRx);
-    dGrad.addColorStop(0, beanStyle.dimple);
-    dGrad.addColorStop(0.55, "rgba(136, 44, 74, 0.16)");
-    dGrad.addColorStop(1, "rgba(136, 44, 74, 0)");
-    ctx.globalAlpha = clamp(pad.pressure * 1.15, 0, 1);
-    ctx.fillStyle = dGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, dimpleRx, 0, TAU);
-    ctx.fill();
-
-    // 凹窩下方柔光膨脹受光唇（讓指腹凹痕立刻有 3D 深陷矽膠墊觸感）
-    const rimGrad = ctx.createRadialGradient(dimpleRx * 0.22, dimpleRx * 0.34, 1, dimpleRx * 0.22, dimpleRx * 0.34, dimpleRx * 0.72);
-    rimGrad.addColorStop(0, beanStyle.spec);
-    rimGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.globalAlpha = pad.pressure * 0.42;
-    ctx.fillStyle = rimGrad;
-    ctx.beginPath();
-    ctx.arc(dimpleRx * 0.22, dimpleRx * 0.34, dimpleRx * 0.72, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    ctx.globalAlpha = 1;
-  }
-
-  // 絲絨緞面柔光高光（隨游標預接觸偏向、按壓時拉長變寬位移！）
-  const hlShiftX = -pad.rx * 0.26 + pad.hover * clamp(pointerLocal.x * 0.14, -4, 4) - pad.pressure * clamp(pad.pressLocalX * 0.16, -6, 6);
-  const hlShiftY = -pad.ry * 0.35 + pad.hover * clamp(pointerLocal.y * 0.08, -2.5, 2.5) + pad.pressure * 2.5;
-  const hlRx = (pad.kind === "palm" ? 18.5 : 7.4) * (1 + pad.pressure * 0.28);
-  const hlRy = (pad.kind === "palm" ? 8.2 : 4.0) * (1 - pad.pressure * 0.16);
-
-  ctx.save();
-  ctx.translate(hlShiftX, hlShiftY);
-  ctx.rotate(-0.32);
-  const hlGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, hlRx);
-  hlGrad.addColorStop(0, beanStyle.spec);
-  hlGrad.addColorStop(0.6, "rgba(255, 248, 250, 0.22)");
-  hlGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
-  ctx.fillStyle = hlGrad;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, hlRx, hlRy, 0, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-
-  // 掌墊下緣柔和環境反光弧（呈現豐盈圓嘟嘟彈性厚度）
-  ctx.strokeStyle = "rgba(255, 246, 248, 0.32)";
-  ctx.lineWidth = pad.kind === "palm" ? 3.8 : 2.3;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.arc(0, pad.ry * 0.06, Math.min(pad.rx, pad.ry) * 0.85, 0.22 * Math.PI, 0.78 * Math.PI);
-  ctx.stroke();
-
-  ctx.restore(); // 結束 clip
-
-  // 4) 柔和暖邊輪廓（與貓咪本體手繪貼紙畫風統一）
-  traceClosedSmoothPoints(ctx, deformed);
-  ctx.strokeStyle = beanStyle.rim;
-  ctx.globalAlpha = 0.56;
-  ctx.lineWidth = 1.45;
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-
-  ctx.restore();
-}
-
-// 繪製外圈毛茸茸山竹貓掌手背＋花色斑塊＋長毛細柔絲狀趾間毛
-function drawPlushPawFurBase(ctx, state, pal, materialId) {
-  const bloom = state.bloomAmount;
-  const cx = 152;
-  const cy = 192;
-
-  ctx.save();
-
-  // 柔和舞台落地微陰影
-  ctx.save();
-  ctx.translate(cx, 254);
-  ctx.fillStyle = "rgba(31, 29, 36, 0.08)";
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 108 + bloom * 8, 52, 0, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-
-  // 建立飽滿圓潤「山竹手」毛茸茸貓掌外型（隨 4 趾開花同步外張，兩側圓潤毛感一體成形絕不切斑塊！）
-  const traceFurSilhouette = () => {
-    const t0 = state.toes[0];
-    const t1 = state.toes[1];
-    const t2 = state.toes[2];
-    const t3 = state.toes[3];
-    const fluff = materialId === "long_fur" ? 5.5 : materialId === "fluffy" ? 3.2 : 0;
-
-    ctx.beginPath();
-    ctx.moveTo(cx - 76 - fluff * 0.4, state.h + 18);
-    ctx.bezierCurveTo(cx - 102 - fluff, 258, t0.cx - 38 - fluff, t0.cy + 44, t0.cx - 28 - fluff * 0.4, t0.cy + 2);
-    // 左外趾 t0 圓潤毛頂
-    ctx.bezierCurveTo(t0.cx - 29, t0.cy - 34, t0.cx + 12, t0.cy - 44, (t0.cx + t1.cx) * 0.5 - 3, (t0.cy + t1.cy) * 0.5 - 24);
-    // 內左趾 t1 圓潤毛頂
-    ctx.bezierCurveTo(t1.cx - 20, t1.cy - 44, t1.cx + 22, t1.cy - 46, (t1.cx + t2.cx) * 0.5, t1.cy - 28 + bloom * 8);
-    // 內右趾 t2 圓潤毛頂
-    ctx.bezierCurveTo(t2.cx - 22, t2.cy - 46, t2.cx + 20, t2.cy - 44, (t2.cx + t3.cx) * 0.5 + 3, (t2.cy + t3.cy) * 0.5 - 24);
-    // 右外趾 t3 圓潤毛頂
-    ctx.bezierCurveTo(t3.cx - 12, t3.cy - 44, t3.cx + 29, t3.cy - 34, t3.cx + 28 + fluff * 0.4, t3.cy + 2);
-    // 右側蓬鬆飽滿掌緣收進手腕
-    ctx.bezierCurveTo(t3.cx + 38 + fluff, t3.cy + 44, cx + 102 + fluff, 258, cx + 76 + fluff * 0.4, state.h + 18);
-    ctx.closePath();
-  };
-
-  // 1) 純白貼紙微光外緣（呼應貓本體的純白刀模貼紙質感）
-  traceFurSilhouette();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
-  ctx.lineWidth = 10;
-  ctx.lineJoin = "round";
-  ctx.stroke();
-
-  // 2) 毛皮底色與柔和 3D 球面蓬鬆體積光
-  traceFurSilhouette();
-  const furGrad = ctx.createRadialGradient(cx - 24, cy - 42, 18, cx, cy + 22, 154);
-  furGrad.addColorStop(0, pal.furRim);
-  furGrad.addColorStop(0.56, pal.furBase);
-  furGrad.addColorStop(1, pal.furShade);
-  ctx.fillStyle = furGrad;
-  ctx.fill();
-
-  // 3) 花色專屬毛斑（全部嚴格 clip 於毛掌剪影內，絕不被外部毛簇切出白三角！）
-  ctx.save();
-  traceFurSilhouette();
-  ctx.clip();
-
-  if (pal.id === "ginger_tabby" && pal.furSpot) {
-    const g = ctx.createLinearGradient(0, 236, 0, state.h);
-    g.addColorStop(0, "rgba(235, 139, 56, 0)");
-    g.addColorStop(0.45, pal.furSpot);
-    g.addColorStop(1, "#D87624");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 236, state.w, 90);
-  } else if (pal.id === "tuxedo" && pal.furSpot) {
-    const g = ctx.createLinearGradient(0, 248, 0, state.h);
-    g.addColorStop(0, "rgba(27, 30, 40, 0)");
-    g.addColorStop(0.35, pal.furSpot);
-    g.addColorStop(1, "#12151E");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 248, state.w, 80);
-  } else if (pal.id === "calico") {
-    ctx.fillStyle = pal.furSpot;
-    ctx.beginPath();
-    ctx.ellipse(68, 236, 46, 36, -0.28, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = pal.furSpot2;
-    ctx.beginPath();
-    ctx.ellipse(236, 152, 36, 40, 0.25, 0, TAU);
-    ctx.fill();
-  } else if (pal.id === "silver_tabby" && pal.furSpot) {
-    ctx.strokeStyle = "rgba(52, 59, 70, 0.36)";
-    ctx.lineWidth = 6.5;
-    ctx.lineCap = "round";
-    for (const [x1, y1, x2, y2] of [
-      [48, 224, 92, 240],
-      [256, 224, 212, 240],
-      [60, 268, 108, 280],
-      [244, 268, 196, 280],
-    ]) {
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-    }
-  } else if (pal.id === "siamese" && pal.furSpot) {
-    const g = ctx.createLinearGradient(0, 234, 0, state.h);
-    g.addColorStop(0, "rgba(237, 224, 202, 0)");
-    g.addColorStop(0.55, "rgba(237, 224, 202, 0.72)");
-    g.addColorStop(1, pal.furSpot);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 234, state.w, 90);
-  }
-
-  // 趾縫微紅柔嫩肉色（肉球開花時從 4 趾之間溫暖透出！）
-  if (bloom > 0.04) {
-    ctx.globalAlpha = clamp(bloom * 1.15, 0, 1);
-    const gaps = [
-      [state.toes[0], state.toes[1]],
-      [state.toes[1], state.toes[2]],
-      [state.toes[2], state.toes[3]],
-    ];
-    for (const [a, b] of gaps) {
-      const mx = (a.cx + b.cx) * 0.5;
-      const my = (a.cy + b.cy) * 0.5 + 10;
-      const wg = ctx.createRadialGradient(mx, my, 2, mx, my, 24);
-      wg.addColorStop(0, pal.webColor);
-      wg.addColorStop(1, "rgba(246, 152, 174, 0)");
-      ctx.fillStyle = wg;
-      ctx.beginPath();
-      ctx.arc(mx, my, 24, 0, TAU);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // 掌心極柔繪本風絨毛光澤弧（取代生硬短豎線，乾淨溫潤！）
-  ctx.strokeStyle = pal.isDarkFur ? "rgba(210, 222, 250, 0.14)" : "rgba(255, 255, 255, 0.44)";
-  ctx.lineWidth = 2.0;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(96, 266);
-  ctx.quadraticCurveTo(152, 278, 208, 266);
-  ctx.stroke();
-
-  // 手腕底部柔和暖白霧化收邊，自然融入毛玻璃舞台底緣
-  const wristFade = ctx.createLinearGradient(0, state.h - 40, 0, state.h + 4);
-  wristFade.addColorStop(0, "rgba(252, 249, 244, 0)");
-  wristFade.addColorStop(1, pal.isDarkFur ? "rgba(24, 28, 44, 0.28)" : "rgba(252, 249, 244, 0.42)");
-  ctx.fillStyle = wristFade;
-  ctx.fillRect(0, state.h - 40, state.w, 46);
-
-  ctx.restore(); // 結束 fur clip
-
-  // 4) 統一暖炭深框（乾淨細緻，與貓咪本體一致）
-  traceFurSilhouette();
-  ctx.strokeStyle = pal.furStroke;
-  ctx.lineWidth = 1.9;
-  ctx.lineJoin = "round";
-  ctx.stroke();
-
-  // 5) 毛茸茸／蓬鬆長毛專屬：極柔細絲狀趾間毛（無生硬黑框叉子感，如絲緞細毛自然滑出趾縫！）
-  if (materialId === "fluffy" || materialId === "long_fur") {
-    const isLong = materialId === "long_fur";
-    const hairLight = pal.isDarkFur ? "rgba(182, 198, 236, 0.42)" : "rgba(255, 253, 248, 0.92)";
-    const hairSoft = pal.isDarkFur ? "rgba(92, 112, 156, 0.34)" : "rgba(164, 152, 144, 0.28)";
-    const gaps = [
-      { a: state.toes[0], b: state.toes[1], ang: -Math.PI * 0.62 },
-      { a: state.toes[1], b: state.toes[2], ang: -Math.PI * 0.5 },
-      { a: state.toes[2], b: state.toes[3], ang: -Math.PI * 0.38 },
-    ];
-    ctx.save();
-    ctx.lineCap = "round";
-    for (const gp of gaps) {
-      const gx = (gp.a.cx + gp.b.cx) * 0.5;
-      const gy = (gp.a.cy + gp.b.cy) * 0.5 + 16;
-      const len = isLong ? 22 : 13;
-      const strands = isLong ? [-0.26, -0.09, 0.09, 0.26] : [-0.18, 0.02, 0.2];
-      for (const off of strands) {
-        const a = gp.ang + off;
-        const ex = gx + Math.cos(a) * len;
-        const ey = gy + Math.sin(a) * len;
-        const ctrlX = gx + Math.cos(a - off * 0.4) * (len * 0.56);
-        const ctrlY = gy + Math.sin(a - off * 0.4) * (len * 0.56);
-
-        // 極淡底影毛絲＋明亮絲緞毛絲，零硬邊感
-        ctx.strokeStyle = hairSoft;
-        ctx.lineWidth = isLong ? 2.6 : 2.1;
-        ctx.beginPath();
-        ctx.moveTo(gx, gy + 1);
-        ctx.quadraticCurveTo(ctrlX, ctrlY + 1, ex, ey + 0.8);
-        ctx.stroke();
-
-        ctx.strokeStyle = hairLight;
-        ctx.lineWidth = isLong ? 1.65 : 1.35;
-        ctx.beginPath();
-        ctx.moveTo(gx, gy);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
-
-  ctx.restore();
-}
-
-// 完整繪製一幀高肉感軟 Q 貓肉掌畫布（無任何文字雜訊）
-function renderPawPadCanvas(ctx, state, width, height, appearance = {}, paintDoc = null) {
-  const pal = getPawPalette(appearance, paintDoc);
-  const materialId = appearance?.material || "short_fur";
-  const sx = width / state.w;
-  const sy = height / state.h;
-
-  ctx.clearRect(0, 0, width, height);
-  ctx.save();
-  ctx.scale(sx, sy);
-
-  // 長按警告微顫＋亮爪微縮抗議偏移
-  const jitterX = state.tremorAmp > 0.05 ? Math.sin(state.time * 62) * state.tremorAmp : 0;
-  const jitterY = state.tremorAmp > 0.05 ? Math.cos(state.time * 54) * state.tremorAmp * 0.65 : 0;
-  const breathY = Math.sin(state.time * 2.1) * 1.1;
-  const recoilScale = 1 - state.recoilY * 0.0045;
-
-  ctx.translate(state.w * 0.5 + jitterX, state.h * 0.58 + state.recoilY + breathY + jitterY);
-  ctx.scale(recoilScale, recoilScale);
-  ctx.translate(-state.w * 0.5, -state.h * 0.58);
-
-  // 1) 開花呼嚕底層暖光環
-  if (state.bloomAmount > 0.04) {
-    const glow = ctx.createRadialGradient(152, 178, 18, 152, 178, 146);
-    glow.addColorStop(0, `rgba(255, 178, 200, ${(0.24 * state.bloomAmount).toFixed(3)})`);
-    glow.addColorStop(0.65, `rgba(255, 224, 176, ${(0.12 * state.bloomAmount).toFixed(3)})`);
-    glow.addColorStop(1, "rgba(255, 210, 220, 0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(152, 178, 146, 0, TAU);
-    ctx.fill();
-  }
-
-  // 2) 鬆軟貓掌毛皮本體＋趾間毛
-  drawPlushPawFurBase(ctx, state, pal, materialId);
-
-  // 3) 可愛圓頭小指甲（畫於毛頂緣毛縫口袋探出，半截圓潤珠光小指甲清晰討喜！）
-  if (state.clawExtend > 0.02) {
-    for (const toe of state.toes) {
-      drawCuteClaw(ctx, toe, state.clawExtend, pal.furStroke);
-    }
-  }
-
-  // 4) 繪製 1 顆大掌墊＋4 顆飽滿可變形軟 Q 肉球
-  const pWorld = state.pointer;
-  drawSquishyPad(
-    ctx,
-    state.palm,
-    pal.palm,
-    pal.palmBlotch,
-    worldToPadLocal(state.palm, pWorld.x, pWorld.y),
-    pal.furStroke,
-  );
-  for (let i = 0; i < state.toes.length; i += 1) {
-    const toe = state.toes[i];
-    drawSquishyPad(
-      ctx,
-      toe,
-      pal.toes[i] || pal.palm,
-      null,
-      worldToPadLocal(toe, pWorld.x, pWorld.y),
-      pal.furStroke,
-    );
-  }
-
-  // 5) 極淡柔光擴散波紋（開花呼嚕柔波與極淡接觸氣暈，絕無生硬標靶圈）
-  for (const rp of state.ripples) {
-    const a = clamp(rp.life / rp.maxLife, 0, 1);
-    ctx.save();
-    if (rp.kind === "bloom") {
-      ctx.strokeStyle = `rgba(244, 134, 166, ${(a * 0.34).toFixed(3)})`;
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.arc(rp.x, rp.y, rp.r, 0, TAU);
-      ctx.stroke();
-    } else {
-      const rg = ctx.createRadialGradient(rp.x, rp.y, rp.r * 0.5, rp.x, rp.y, rp.r);
-      rg.addColorStop(0, "rgba(255, 255, 255, 0)");
-      rg.addColorStop(0.75, `rgba(255, 246, 248, ${(a * 0.24).toFixed(3)})`);
-      rg.addColorStop(1, "rgba(255, 255, 255, 0)");
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.arc(rp.x, rp.y, rp.r, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // 6) 極淡指尖溫潤光暈（hover 時溫柔迎合，按壓時融入凹窩不搶眼）
-  if (pWorld.inside && pWorld.hoverPadId && !pWorld.down) {
-    ctx.save();
-    const fg = ctx.createRadialGradient(pWorld.x, pWorld.y, 1, pWorld.x, pWorld.y, 18);
-    fg.addColorStop(0, "rgba(255, 244, 248, 0.22)");
-    fg.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = fg;
-    ctx.beginPath();
-    ctx.arc(pWorld.x, pWorld.y, 18, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  ctx.restore();
-}
-
-// --- 貼玻璃壓扁擊掌（High-Five on Glass）＋ 淡霧掌印渲染器 ---
-
-const GLASS_PAW_TOES = [
-  { x: -46, y: -26, rx: 14.8, ry: 18.6, rot: -0.44 },
-  { x: -17, y: -50, rx: 15.6, ry: 19.6, rot: -0.14 },
-  { x: 17, y: -50, rx: 15.6, ry: 19.6, rot: 0.14 },
-  { x: 46, y: -26, rx: 14.8, ry: 18.6, rot: 0.44 },
-];
-
-function traceGlassPalm(ctx, scaleX = 1, scaleY = 1) {
-  ctx.beginPath();
-  ctx.moveTo(0, -19 * scaleY);
-  ctx.bezierCurveTo(22 * scaleX, -20 * scaleY, 44 * scaleX, 2 * scaleY, 37 * scaleX, 24 * scaleY);
-  ctx.bezierCurveTo(32 * scaleX, 38 * scaleY, 12 * scaleX, 34 * scaleY, 0, 26 * scaleY);
-  ctx.bezierCurveTo(-12 * scaleX, 34 * scaleY, -32 * scaleX, 38 * scaleY, -37 * scaleX, 24 * scaleY);
-  ctx.bezierCurveTo(-44 * scaleX, 2 * scaleY, -22 * scaleX, -20 * scaleY, 0, -19 * scaleY);
-  ctx.closePath();
-}
-
-// 狀態生命週期：0..0.16s 飛撲貼上 → 0.16..0.71s（0.55s）壓扁貼玻 → 0.71..1.91s（1.20s）收回＋淡霧掌印自然消散
-function drawGlassHighFive(ctx, hf, appearance = {}, paintDoc = null) {
-  if (!hf || hf.t > hf.totalDur) return;
-  const pal = getPawPalette(appearance, paintDoc);
-  const t = hf.t;
-  const pressStart = 0.14;
-  const holdEnd = pressStart + 0.55; // 0.69s
-  const retractEnd = holdEnd + 0.16; // 0.85s
-  const fogEnd = holdEnd + 1.2; // 1.89s
-
-  ctx.save();
-  ctx.translate(hf.x, hf.y);
-  ctx.rotate(hf.tilt || -0.08);
-  const baseScale = hf.scale || 1;
-  ctx.scale(baseScale, baseScale);
-
-  // 1) 淡霧掌印層（從貼玻瞬間成形，掌收回後停留 1.2 秒自然蒸發消散）
-  if (t >= pressStart && t <= fogEnd) {
-    const fogAlpha =
-      t < holdEnd
-        ? clamp((t - pressStart) / 0.16, 0, 1) * 0.56
-        : Math.pow(clamp(1 - (t - holdEnd) / 1.2, 0, 1), 1.35) * 0.68;
-
-    if (fogAlpha > 0.01) {
-      ctx.save();
-      ctx.globalAlpha = fogAlpha;
-
-      // 整體柔霧微光暈（模擬溫熱貓掌貼在冰涼玻璃上的水氣霧圈）
-      const mist = ctx.createRadialGradient(0, -10, 14, 0, -6, 92);
-      mist.addColorStop(0, "rgba(255, 255, 255, 0.42)");
-      mist.addColorStop(0.68, "rgba(232, 240, 252, 0.24)");
-      mist.addColorStop(1, "rgba(232, 240, 252, 0)");
-      ctx.fillStyle = mist;
-      ctx.beginPath();
-      ctx.arc(0, -8, 92, 0, TAU);
-      ctx.fill();
-
-      // 淡霧壓扁大掌印＋4 顆趾印（外帶極細水氣邊，白頁黑頁皆清晰可辨）
-      const drawFogPrint = (traceFn) => {
-        traceFn();
-        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
-        ctx.fill();
-        ctx.strokeStyle = "rgba(130, 148, 178, 0.34)";
-        ctx.lineWidth = 2.0;
-        ctx.stroke();
-      };
-
-      drawFogPrint(() => traceGlassPalm(ctx, 1.18, 1.12));
-      for (const td of GLASS_PAW_TOES) {
-        drawFogPrint(() => {
-          ctx.save();
-          ctx.translate(td.x * 1.06, td.y * 1.04);
-          ctx.rotate(td.rot);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, td.rx * 1.18, td.ry * 1.12, 0, 0, TAU);
-          ctx.restore();
-        });
-      }
-      ctx.restore();
-    }
-  }
-
-  // 2) 壓扁貼玻實體大貓掌（0..0.85s，含貼玻面積膨脹＋玻璃接觸白亮邊＋毛茸茸扁平外緣）
-  if (t <= retractEnd) {
-    let pawAlpha = 1;
-    let squishAmt = 0;
-    let scaleAnim = 1;
-    let slideY = 0;
-
-    if (t < pressStart) {
-      const k = clamp(t / pressStart, 0, 1);
-      const ease = 1 - Math.pow(1 - k, 2.4);
-      scaleAnim = lerp(0.56, 1.06, ease);
-      slideY = lerp(52, 0, ease);
-      squishAmt = ease * 0.65;
-      pawAlpha = clamp(k * 1.6, 0, 1);
-    } else if (t <= holdEnd) {
-      const ht = t - pressStart;
-      // 貼上瞬間微小 Q 彈震動後穩穩壓扁在玻璃上
-      const impactBounce = Math.exp(-ht * 14) * Math.cos(ht * 28) * 0.08;
-      scaleAnim = 1.0 + impactBounce;
-      squishAmt = 1.0 + impactBounce * 0.5;
-    } else {
-      const k = clamp((t - holdEnd) / (retractEnd - holdEnd), 0, 1);
-      const ease = k * k;
-      scaleAnim = lerp(1.0, 0.72, ease);
-      slideY = lerp(0, 46, ease);
-      squishAmt = lerp(1.0, 0.2, ease);
-      pawAlpha = 1 - ease;
-    }
-
-    ctx.save();
-    ctx.globalAlpha = clamp(pawAlpha, 0, 1);
-    ctx.translate(0, slideY);
-    ctx.scale(scaleAnim, scaleAnim);
-
-    const flatX = 1 + 0.22 * squishAmt;
-    const flatY = 1 + 0.14 * squishAmt;
-
-    // 貼玻璃四趾山竹毛掌外輪廓（取代生硬橢圓徽章，呈現真實毛茸茸貓掌貼在透明玻璃上壓平鋪開！）
-    const traceGlassFurPaw = () => {
-      const sp = 1 + 0.08 * squishAmt;
-      ctx.beginPath();
-      ctx.moveTo(-42 * sp, 58);
-      ctx.bezierCurveTo(-68 * sp, 44, -76 * sp, 4, -68 * sp, -22 * sp);
-      ctx.bezierCurveTo(-72 * sp, -52 * sp, -40 * sp, -60 * sp, -32 * sp, -46 * sp);
-      ctx.bezierCurveTo(-36 * sp, -76 * sp, -4 * sp, -82 * sp, 0, -68 * sp);
-      ctx.bezierCurveTo(4 * sp, -82 * sp, 36 * sp, -76 * sp, 32 * sp, -46 * sp);
-      ctx.bezierCurveTo(40 * sp, -60 * sp, 72 * sp, -52 * sp, 68 * sp, -22 * sp);
-      ctx.bezierCurveTo(76 * sp, 4, 68 * sp, 44, 42 * sp, 58);
-      ctx.quadraticCurveTo(0, 68, -42 * sp, 58);
-      ctx.closePath();
-    };
-
-    ctx.save();
-    ctx.shadowColor = "rgba(24, 30, 48, 0.22)";
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 4;
-    traceGlassFurPaw();
-    const gFur = ctx.createRadialGradient(-16, -24, 12, 0, 8, 92);
-    gFur.addColorStop(0, pal.furRim);
-    gFur.addColorStop(0.58, pal.furBase);
-    gFur.addColorStop(1, pal.furShade);
-    ctx.fillStyle = gFur;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
-    ctx.lineWidth = 7;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-    ctx.fill();
-    ctx.restore();
-
-    traceGlassFurPaw();
-    ctx.strokeStyle = pal.furStroke;
-    ctx.lineWidth = 1.8;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-
-    // 壓扁在玻璃上的大掌墊與 4 趾豆（中心偏平、緊貼玻璃處呈現明亮濕潤密合光圈！）
-    const drawGlassSquishedBean = (traceFn, beanStyle, cx, cy, rx, ry) => {
-      traceFn();
-      const bg = ctx.createRadialGradient(cx, cy, 2, cx, cy, Math.max(rx, ry) * 1.25);
-      // 貼玻中心微扁發亮、邊緣充血暖粉
-      bg.addColorStop(0, beanStyle.top);
-      bg.addColorStop(0.68, beanStyle.mid);
-      bg.addColorStop(1, beanStyle.deep);
-      ctx.fillStyle = bg;
-      ctx.fill();
-
-      // 玻璃密合白亮邊圈（經典貓掌貼玻璃壓扁視覺簽名！）
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.78)";
-      ctx.lineWidth = 2.2 * squishAmt;
-      ctx.stroke();
-
-      ctx.strokeStyle = beanStyle.rim;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    };
-
-    drawGlassSquishedBean(() => traceGlassPalm(ctx, flatX, flatY), pal.palm, 0, 6, 40 * flatX, 32 * flatY);
-    for (let i = 0; i < GLASS_PAW_TOES.length; i += 1) {
-      const td = GLASS_PAW_TOES[i];
-      const bStyle = pal.toes[i] || pal.palm;
-      ctx.save();
-      ctx.translate(td.x * (1 + 0.06 * squishAmt), td.y * (1 + 0.04 * squishAmt));
-      ctx.rotate(td.rot);
-      drawGlassSquishedBean(
-        () => {
-          ctx.beginPath();
-          ctx.ellipse(0, 0, td.rx * flatX, td.ry * flatY, 0, 0, TAU);
-        },
-        bStyle,
-        0,
-        0,
-        td.rx * flatX,
-        td.ry * flatY,
-      );
-      ctx.restore();
-    }
-
-    // 斜向玻璃反光條（一眼看出肉掌正隔著透明螢幕玻璃壓扁！）
-    ctx.save();
-    traceGlassFurPaw();
-    ctx.clip();
-    const gl = ctx.createLinearGradient(-74, -76, 54, 50);
-    gl.addColorStop(0, "rgba(255, 255, 255, 0)");
-    gl.addColorStop(0.45, "rgba(255, 255, 255, 0.24)");
-    gl.addColorStop(0.54, "rgba(255, 255, 255, 0.06)");
-    gl.addColorStop(1, "rgba(255, 255, 255, 0)");
-    ctx.fillStyle = gl;
-    ctx.fillRect(-98, -94, 196, 188);
-    ctx.restore();
-
-    // 貼上瞬間極簡 3 顆小閃光（無任何文字！）
-    if (t >= pressStart && t < pressStart + 0.28) {
-      const sa = 1 - (t - pressStart) / 0.28;
-      ctx.fillStyle = `rgba(255, 232, 118, ${sa.toFixed(3)})`;
-      ctx.font = "700 14px system-ui, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("✦", -78, -56);
-      ctx.fillText("✦", 80, -48);
-      ctx.fillText("✦", 68, 42);
-    }
-
-    ctx.restore();
-  }
-
-  ctx.restore();
-}
-
-// --- Shadow DOM 極簡毛玻璃貓肉掌舞台（0 標題列廢話、0 教學長文、僅靜音與關閉兩顆圖示鈕） ---
-
-const PAW_STAGE_CSS = `
-  :host {
-    all: initial;
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    font-family: system-ui, -apple-system, sans-serif;
-  }
-  * {
-    box-sizing: border-box;
-  }
-  .paw-card {
-    position: fixed;
-    width: ${PAW_STAGE_W}px;
-    height: ${PAW_STAGE_H}px;
-    border-radius: 26px;
-    border: 1px solid rgba(31, 29, 36, 0.12);
-    background: rgba(252, 249, 244, 0.86);
-    -webkit-backdrop-filter: blur(18px) saturate(1.15);
-    backdrop-filter: blur(18px) saturate(1.15);
-    box-shadow: 0 20px 48px rgba(24, 22, 34, 0.18), 0 2px 8px rgba(24, 22, 34, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-    pointer-events: auto;
-    overflow: hidden;
-    user-select: none;
-    touch-action: none;
-    animation: pawStageIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  @keyframes pawStageIn {
-    from { opacity: 0; transform: scale(0.92) translateY(10px); }
-    to { opacity: 1; transform: scale(1) translateY(0); }
-  }
-  .paw-canvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-    cursor: grab;
-  }
-  .paw-canvas.is-down {
-    cursor: grabbing;
-  }
-  .paw-tools {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    display: flex;
-    gap: 6px;
-    z-index: 2;
-  }
-  .paw-ico-btn {
-    all: unset;
-    width: 28px;
-    height: 28px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(31, 29, 36, 0.10);
-    color: #5C5866;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
-  }
-  .paw-ico-btn:hover {
-    background: rgba(255, 255, 255, 0.96);
-    color: #1F1D24;
-  }
-  .paw-ico-btn:active {
-    transform: scale(0.94);
-  }
-  .paw-ico-btn:focus-visible {
-    outline: 2px solid #2B5CE6;
-    outline-offset: 2px;
-  }
-  .paw-ico-btn.is-sound-on {
-    color: #2B5CE6;
-    background: rgba(234, 240, 253, 0.92);
-    border-color: rgba(43, 92, 230, 0.28);
-  }
-`;
-
-function makeStageSvg(kind) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 20 20");
-  svg.setAttribute("width", "14");
-  svg.setAttribute("height", "14");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.75");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const add = (d) => {
-    const p = document.createElementNS(ns, "path");
-    p.setAttribute("d", d);
-    svg.appendChild(p);
-  };
-  if (kind === "close") {
-    add("M6 6l8 8");
-    add("M14 6l-8 8");
-  } else if (kind === "sound_on") {
-    add("M4.2 8.2h2.8l3.5-3v9.6l-3.5-3H4.2z");
-    add("M13.3 7.5a3.5 3.5 0 0 1 0 5");
-    add("M15.4 5.6a6 6 0 0 1 0 8.8");
-  } else {
-    add("M4.2 8.2h2.8l3.5-3v9.6l-3.5-3H4.2z");
-    add("M13.2 8l3.2 4");
-    add("M16.4 8l-3.2 4");
-  }
-  return svg;
-}
-
-function createPawPadStage({
-  zIndex = 2147483639,
-  getAppearance,
-  getPaintDoc,
-  onSync = null,
-  onClose = null,
-} = {}) {
-  let host = null;
-  let shadow = null;
-  let card = null;
-  let canvas = null;
-  let ctx = null;
-  let soundBtn = null;
-  let state = null;
-  let open = false;
-  let rafId = 0;
-  let lastNow = 0;
-  let rect = { left: 0, top: 0, width: PAW_STAGE_W, height: PAW_STAGE_H };
-  const audio = createPawAudioEngine({ muted: true });
-
-  const ensureHost = () => {
-    if (shadow || typeof document === "undefined") return;
-    host = document.createElement("div");
-    host.dataset.catCompanionPawHost = "1";
-    host.style.position = "fixed";
-    host.style.inset = "0";
-    host.style.pointerEvents = "none";
-    host.style.zIndex = String(zIndex);
-    shadow = host.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = PAW_STAGE_CSS;
-    shadow.appendChild(style);
-    const parent = document.documentElement || document.body;
-    if (parent) parent.appendChild(host);
-  };
-
-  const updateSoundBtn = () => {
-    if (!soundBtn) return;
-    const muted = audio.isMuted();
-    soundBtn.classList.toggle("is-sound-on", !muted);
-    soundBtn.setAttribute("aria-pressed", String(!muted));
-    soundBtn.setAttribute("aria-label", muted ? "開啟柔音" : "靜音");
-    soundBtn.title = muted ? "開啟柔音" : "靜音";
-    soundBtn.replaceChildren(makeStageSvg(muted ? "sound_off" : "sound_on"));
-  };
-
-  const handleEvents = (events) => {
-    for (const ev of events) {
-      if (ev === "squish") audio.playSquish(0.8);
-      else if (ev === "release") audio.playRelease(0.65);
-      else if (ev === "bloom") audio.playBloom();
-      else if (ev === "claw_out") audio.playClawOut();
-    }
-  };
-
-  const toCanvasLocal = (e) => {
-    if (!canvas) return { x: 152, y: 165 };
-    const r = canvas.getBoundingClientRect();
-    return {
-      x: ((e.clientX - r.left) / (r.width || PAW_STAGE_W)) * PAW_STAGE_W,
-      y: ((e.clientY - r.top) / (r.height || PAW_STAGE_H)) * PAW_STAGE_H,
-    };
-  };
-
-  const tick = (now) => {
-    rafId = 0;
-    if (!open || !state || !ctx || !canvas) return;
-    const dt = clamp((now - lastNow) / 1000, 0.001, 0.033);
-    lastNow = now;
-
-    const { events, sync } = stepPawPhysics(state, dt);
-    handleEvents(events);
-
-    // 揉捏或開花時開啟柔和 28Hz 低頻暖呼嚕
-    const purrAmt = sync.mood === "bloom" ? 0.95 : sync.mood === "squish" ? 0.72 * sync.pressure : 0;
-    audio.setPurrLevel(purrAmt);
-
-    const app = typeof getAppearance === "function" ? getAppearance() : {};
-    const pdoc = typeof getPaintDoc === "function" ? getPaintDoc() : null;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderPawPadCanvas(ctx, state, PAW_STAGE_W, PAW_STAGE_H, app, pdoc);
-
-    if (typeof onSync === "function") {
-      onSync({
-        ...sync,
-        screenCursorX: rect.left + sync.localCursorX,
-        screenCursorY: rect.top + sync.localCursorY,
-      });
-    }
-
-    rafId = window.requestAnimationFrame(tick);
-  };
-
-  const closeStage = (notify = true) => {
-    if (!open) return;
-    open = false;
-    audio.setPurrLevel(0);
-    if (rafId && typeof window !== "undefined") {
-      window.cancelAnimationFrame(rafId);
-      rafId = 0;
-    }
-    if (card && card.parentNode) card.parentNode.removeChild(card);
-    card = null;
-    canvas = null;
-    ctx = null;
-    soundBtn = null;
-    state = null;
-    if (notify && typeof onClose === "function") onClose();
-  };
-
-  const api = {
-    openAt(anchorX = null, anchorY = null) {
-      if (typeof document === "undefined" || typeof window === "undefined") return null;
-      ensureHost();
-      if (!shadow) return null;
-      closeStage(false);
-
-      const vw = window.innerWidth || 1280;
-      const vh = window.innerHeight || 720;
-      const w = PAW_STAGE_W;
-      const h = PAW_STAGE_H;
-
-      // 預設優雅停靠中右側並於左側留足 150px+ 空間讓活貓坐定同步反應
-      const prefLeft = anchorX != null ? anchorX - w * 0.5 : Math.max(176, vw - w - 54);
-      const prefTop = anchorY != null ? anchorY - h * 0.5 : Math.max(48, vh - h - 42);
-      const left = Math.round(clamp(prefLeft, 16, Math.max(16, vw - w - 16)));
-      const top = Math.round(clamp(prefTop, 16, Math.max(16, vh - h - 16)));
-      rect = { left, top, width: w, height: h };
-
-      card = document.createElement("div");
-      card.className = "paw-card";
-      card.setAttribute("role", "dialog");
-      card.setAttribute("aria-label", "貓肉掌互動");
-      card.style.left = `${left}px`;
-      card.style.top = `${top}px`;
-
-      canvas = document.createElement("canvas");
-      canvas.className = "paw-canvas";
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      ctx = canvas.getContext("2d");
-
-      const tools = document.createElement("div");
-      tools.className = "paw-tools";
-
-      soundBtn = document.createElement("button");
-      soundBtn.type = "button";
-      soundBtn.className = "paw-ico-btn";
-      soundBtn.dataset.pawAction = "sound";
-      updateSoundBtn();
-      soundBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        audio.toggleMute();
-        updateSoundBtn();
-        if (!audio.isMuted()) audio.playRelease(0.5);
-      });
-
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "paw-ico-btn";
-      closeBtn.dataset.pawAction = "close";
-      closeBtn.setAttribute("aria-label", "關閉");
-      closeBtn.title = "關閉";
-      closeBtn.appendChild(makeStageSvg("close"));
-      closeBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        closeStage(true);
-      });
-
-      tools.append(soundBtn, closeBtn);
-      card.append(canvas, tools);
-      shadow.appendChild(card);
-
-      state = createPawPhysicsState();
-      open = true;
-
-      canvas.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0 || !state) return;
-        e.stopPropagation();
-        try {
-          canvas.setPointerCapture(e.pointerId);
-        } catch {
-          // 忽略不支援 capture 環境
-        }
-        canvas.classList.add("is-down");
-        const pt = toCanvasLocal(e);
-        handleEvents(pointerDownPaw(state, pt.x, pt.y));
-      });
-      canvas.addEventListener("pointermove", (e) => {
-        if (!state) return;
-        const pt = toCanvasLocal(e);
-        handleEvents(pointerMovePaw(state, pt.x, pt.y, 0.016));
-      });
-      canvas.addEventListener("pointerup", (e) => {
-        if (!state) return;
-        canvas.classList.remove("is-down");
-        try {
-          canvas.releasePointerCapture(e.pointerId);
-        } catch {
-          // 忽略
-        }
-        handleEvents(pointerUpPaw(state));
-      });
-      canvas.addEventListener("pointercancel", () => {
-        if (!state) return;
-        canvas.classList.remove("is-down");
-        handleEvents(pointerUpPaw(state));
-      });
-      canvas.addEventListener("pointerleave", () => {
-        if (!state || state.pointer.down) return;
-        handleEvents(pointerLeavePaw(state));
-      });
-
-      lastNow = performance.now();
-      rafId = window.requestAnimationFrame(tick);
-      return { ...rect };
-    },
-
-    close: (notify = true) => closeStage(notify),
-
-    isOpen: () => open,
-
-    getRect: () => ({ ...rect }),
-
-    isEventInside(e) {
-      if (!host) return false;
-      const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-      return path.includes(host) || (card ? path.includes(card) : false);
-    },
-
-    playHighFiveSound() {
-      audio.playHighFive();
-    },
-
-    destroy() {
-      closeStage(false);
-      audio.destroy();
-      if (host && host.parentNode) host.parentNode.removeChild(host);
-      host = null;
-      shadow = null;
-    },
-  };
-
-  return api;
-}
-
-__exp["PAW_STAGE_W"] = PAW_STAGE_W;
-__exp["PAW_STAGE_H"] = PAW_STAGE_H;
-__exp["CLAW_WARN_SEC"] = CLAW_WARN_SEC;
-__exp["CLAW_OUT_SEC"] = CLAW_OUT_SEC;
-__exp["SPREADY_DEG"] = SPREADY_DEG;
-__exp["getPawPalette"] = getPawPalette;
-__exp["createPawPhysicsState"] = createPawPhysicsState;
-__exp["triggerSpreadyToes"] = triggerSpreadyToes;
-__exp["pointerDownPaw"] = pointerDownPaw;
-__exp["pointerMovePaw"] = pointerMovePaw;
-__exp["pointerUpPaw"] = pointerUpPaw;
-__exp["pointerLeavePaw"] = pointerLeavePaw;
-__exp["stepPawPhysics"] = stepPawPhysics;
-__exp["computePadMetrics"] = computePadMetrics;
-__exp["renderPawPadCanvas"] = renderPawPadCanvas;
-__exp["drawGlassHighFive"] = drawGlassHighFive;
-__exp["createPawPadStage"] = createPawPadStage;
-
-},
-"src/core/companionRuntime.js": function (__exp, __req) {
-// 管什麼：全網頁極輕浮層運行大腦（單層 pointer-events:none Canvas、Shadow DOM 隔離右鍵伸爪互動選單、追滑鼠／嚕頭／道具召喚／安靜與活潑模式／視訊會議自動隱身）。
-// 誰呼叫：Chrome 擴充 content script、網頁體驗頁與 tests/core.test.mjs。
-// 關鍵數值：OVERLAY_Z_INDEX（2147483640）、CONTEXT_MENU_MODES（cat_or_alt / page）、DEFAULT_HIDDEN_DOMAINS（Meet/Teams/Zoom/Webex）、SCALE_RANGE（0.65–1.35）。
-
-const { CLIP_MAP } = __req("src/core/clips.js");
-const { COATS, COAT_IDS, createDefaultAppearance, normalizeAppearance } = __req("src/core/coats.js");
-const { createCatState, interactBoxAt, projectPose, resizeStage, setPointer, stepCat, triggerAction } = __req("src/core/rig.js");
-const { applyBoxInteriorClip, drawBoxBack, drawBoxFront, drawButterfly, drawCatBubbleAndParticles, drawCosmicCat, drawYarn, isCatInsideBoxLayer } = __req("src/core/renderer.js");
-const { createPawPadStage, drawGlassHighFive } = __req("src/core/pawPad.js");
-
-const OVERLAY_Z_INDEX = 2147483640;
-const SCALE_MIN = 0.65;
-const SCALE_MAX = 1.35;
-
-const CONTEXT_MENU_MODES = ["cat_or_alt", "page"];
-const DEFAULT_CONTEXT_MENU_MODE = "cat_or_alt";
-
-const DEFAULT_HIDDEN_DOMAINS = [
-  "meet.google.com",
-  "teams.microsoft.com",
-  "teams.live.com",
-  "zoom.us",
-  "app.zoom.us",
-  "webex.com",
-];
-
-// 從任意 URL 或主機字串正規化出小寫 hostname（純函式，Node 單元測試零 DOM 可直接測）
-function extractHostname(hostOrUrl) {
-  const raw = String(hostOrUrl ?? "").trim().toLowerCase();
-  if (!raw) return "";
-  try {
-    const withScheme = raw.includes("://") ? raw : `https://${raw}`;
-    return new URL(withScheme).hostname.toLowerCase();
-  } catch {
-    return raw.split("/")[0].split(":")[0];
-  }
-}
-
-// 視訊會議與敏感網域自動隱身偵測：精準比對主網域或子網域（避免誤傷 google.com 或 myzoom.us）
-function shouldAutoHideForHost(hostOrUrl, extraDomains = [], hiddenDomains = DEFAULT_HIDDEN_DOMAINS) {
-  const host = extractHostname(hostOrUrl);
-  if (!host) return false;
-  const list = [...hiddenDomains, ...(Array.isArray(extraDomains) ? extraDomains : [])]
-    .map((d) => extractHostname(d))
-    .filter(Boolean);
-  for (const domain of list) {
-    if (host === domain || host.endsWith(`.${domain}`)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function clampCompanionScale(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 1;
-  return Math.max(SCALE_MIN, Math.min(SCALE_MAX, Number(n.toFixed(2))));
-}
-
-function normalizeContextMenuMode(mode) {
-  return mode === "page" ? "page" : DEFAULT_CONTEXT_MENU_MODE;
-}
-
-// 右鍵伸爪互動選單觸發判定（純函式）：確保擴充版預設不搶工作右鍵、網頁版與 Shift+右鍵皆可保留原生選單
-function shouldTriggerContextMenu({
-  mode = DEFAULT_CONTEXT_MENU_MODE,
-  shiftKey = false,
-  altKey = false,
-  hitTarget = false,
-  isEditable = false,
-} = {}) {
-  if (isEditable || shiftKey) return false;
-  const safeMode = normalizeContextMenuMode(mode);
-  if (safeMode === "page") return true;
-  return Boolean(hitTarget || altKey);
-}
-
-// Shadow DOM 內建極簡線條圖示（零外部依賴、100% 離線）
-const MENU_ICON_PATHS = {
-  copy: "M8 5h8v10H8zM5 8v10h8",
-  paw: "M6.8 13.4c0-2 1.4-3.3 3.2-3.3s3.2 1.3 3.2 3.3c0 1.4-1.1 2.2-2.2 2c-.6-.1-1.4-.1-2 0c-1.1.2-2.2-.6-2.2-2zM5.6 9.5a1.1 1.1 0 1 0 0-.1M8.4 7.3a1.1 1.1 0 1 0 0-.1M11.6 7.3a1.1 1.1 0 1 0 0-.1M14.4 9.5a1.1 1.1 0 1 0 0-.1",
-  highfive: "M6.5 14.5v-5a1.1 1.1 0 0 1 2.2 0v2M8.7 11.5V6.2a1.1 1.1 0 0 1 2.2 0v5.3M10.9 11.5V7a1.1 1.1 0 0 1 2.2 0v4.8M13.1 11.8V9.2a1.1 1.1 0 0 1 2.2 0v4.2c0 2.3-1.8 3.8-4.4 3.8c-2.5 0-4.4-1.3-4.4-2.7M3.8 5.2l1.6 1.2M16.2 5.2l-1.6 1.2",
-  yarn: "M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14M5.5 7.5c3 1.5 6 1.5 9 0M5.8 12.2c2.8-1.4 5.6-1.4 8.4 0",
-  butterfly: "M10 7v6M10 9C7.5 5 3 5.5 4.2 9.5C5.2 12.2 8 11.8 10 10.6M10 9c2.5-4 7-3.5 5.8.5c-1 2.7-3.8 2.3-5.8 1.1",
-  box: "M3.5 7.5L10 4.5l6.5 3v7L10 17.5l-6.5-3zM3.5 7.5L10 10.5l6.5-3M10 10.5v7",
-  roll: "M5 12.5c0-3 2.2-5.5 5-5.5s5 2.5 5 5.5M7.2 8.2L6.2 5.4l2.4 1.3M12.8 8.2l1-2.8l-2.4 1.3M8.2 12.8c.9.9 2.7.9 3.6 0",
-  munchkin: "M4 11.5c1.5-2.8 4-4 6.8-4c2.8 0 4.5 1.3 5.2 3.8M6.5 12v3.2M13.5 12v3.2M4 15.5h12",
-  coat: "M10 3.5a6.5 6.5 0 1 0 6.5 6.5c0-1.4-.9-2.2-2.2-2.2h-1.2a1.3 1.3 0 0 1-1.3-1.3c0-1.7-.7-3-1.8-3z",
-  studio: "M4.5 15.5l2.2-.6L15 6.6l-1.6-1.6l-8.3 8.3zM12.2 6.2l1.6 1.6",
-  hide: "M3.5 10c1.8-2.8 4.1-4.2 6.5-4.2s4.7 1.4 6.5 4.2M4 4l12 12",
-};
-
-const MENU_SHADOW_CSS = `
-  :host {
-    all: initial;
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    z-index: ${OVERLAY_Z_INDEX - 1};
-    font-family: "Segoe UI Variable Text", "Microsoft JhengHei UI", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
-  }
-  * {
-    box-sizing: border-box;
-  }
-  .cat-ctx {
-    position: fixed;
-    width: 210px;
-    padding: 5px;
-    border-radius: 12px;
-    border: 1px solid rgba(31, 29, 36, 0.14);
-    background: rgba(250, 247, 242, 0.96);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    box-shadow: 0 14px 34px rgba(31, 29, 36, 0.18), 0 2px 6px rgba(31, 29, 36, 0.08);
-    display: grid;
-    gap: 1px;
-    pointer-events: auto;
-    color: #1F1D24;
-    user-select: none;
-    animation: catCtxIn 115ms cubic-bezier(0.2, 0.85, 0.3, 1);
-  }
-  @keyframes catCtxIn {
-    from { opacity: 0; transform: scale(0.96) translateY(-3px); }
-    to { opacity: 1; transform: scale(1) translateY(0); }
-  }
-  .cat-ctx-head {
-    margin: 0 0 2px;
-    padding: 4px 8px 4px;
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: #86818F;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-  }
-  .cat-ctx-item {
-    all: unset;
-    box-sizing: border-box;
-    width: 100%;
-    display: grid;
-    grid-template-columns: 18px 1fr auto;
-    align-items: center;
-    gap: 8px;
-    padding: 6.5px 8px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    font-weight: 600;
-    line-height: 1.28;
-    color: #1F1D24;
-    cursor: pointer;
-    transition: background-color 110ms ease, color 110ms ease;
-  }
-  .cat-ctx-item:hover,
-  .cat-ctx-item:focus-visible {
-    background: rgba(43, 92, 230, 0.11);
-    color: #1E4BD0;
-  }
-  .cat-ctx-item:focus-visible {
-    outline: 2px solid #2B5CE6;
-    outline-offset: -1px;
-  }
-  .cat-ctx-ico {
-    width: 16px;
-    height: 16px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #5C5866;
-  }
-  .cat-ctx-item:hover .cat-ctx-ico,
-  .cat-ctx-item:focus-visible .cat-ctx-ico {
-    color: #2B5CE6;
-  }
-  .cat-ctx-meta {
-    font-size: 11px;
-    font-weight: 500;
-    color: #7E7989;
-    font-variant-numeric: tabular-nums;
-  }
-  .cat-ctx-item:hover .cat-ctx-meta {
-    color: #2B5CE6;
-  }
-  .cat-ctx-item.is-muted {
-    margin-top: 4px;
-    color: #6B6575;
-  }
-  .cat-ctx-item.is-muted:hover,
-  .cat-ctx-item.is-muted:focus-visible {
-    background: rgba(197, 56, 56, 0.09);
-    color: #B42318;
-  }
-  .cat-ctx-item.is-muted:hover .cat-ctx-ico,
-  .cat-ctx-item.is-muted:focus-visible .cat-ctx-ico {
-    color: #B42318;
-  }
-`;
-
-function createMenuSvgIcon(key) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 20 20");
-  svg.setAttribute("width", "15");
-  svg.setAttribute("height", "15");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.7");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", MENU_ICON_PATHS[key] || MENU_ICON_PATHS.yarn);
-  svg.appendChild(path);
-  return svg;
-}
-
-function isEditableDomTarget(target) {
-  if (!target || typeof target.closest !== "function") return false;
-  if (target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [data-no-cat-menu]")) {
-    return true;
-  }
-  if (target.tagName === "CANVAS" && target.dataset?.catCompanionOverlay !== "1") {
-    return true;
-  }
-  return Boolean(target.closest(".st-paint-canvas, .st-paint-stage, .st-stage-wrap"));
-}
-
-// 建立可掛載於任意網頁的極輕量單層 Canvas 浮層控制器（含 Shadow DOM 隔離右鍵伸爪互動選單）
-function createCompanionOverlay(options = {}) {
-  const initialAppearance = normalizeAppearance(options.appearance ?? createDefaultAppearance());
-  let appearance = { ...initialAppearance };
-  let paintDoc = options.paintDoc ?? null;
-  let enabled = options.enabled !== false;
-  let showBones = Boolean(options.showBones);
-  let extraHiddenDomains = Array.isArray(options.hiddenDomains) ? [...options.hiddenDomains] : [];
-  let autoHideOnMeeting = options.autoHideOnMeeting !== false;
-  let contextMenuMode = normalizeContextMenuMode(options.contextMenuMode);
-  const enableContextMenu = options.enableContextMenu !== false;
-  const baseScale = Number(options.baseScale) || 0.94;
-  const enableHotkeys = options.enableHotkeys !== false;
-  const onToggleEnabled = typeof options.onToggleEnabled === "function" ? options.onToggleEnabled : null;
-  const onAppearanceChange = typeof options.onAppearanceChange === "function" ? options.onAppearanceChange : null;
-  const onOpenStudio = typeof options.onOpenStudio === "function" ? options.onOpenStudio : null;
-
-  const isAutoHiddenNow = () => {
-    if (!autoHideOnMeeting || typeof window === "undefined") return false;
-    return shouldAutoHideForHost(window.location?.hostname || window.location?.href, extraHiddenDomains);
-  };
-
-  let mounted = false;
-  let canvas = null;
-  let ctx = null;
-  let menuHost = null;
-  let menuShadow = null;
-  let menuEl = null;
-  let menuOpen = false;
-  let menuState = null;
-  let pawStage = null;
-  let glassHighFive = null;
-  let cat = null;
-  let rafId = 0;
-  let lastNow = 0;
-  let lastCatClickAt = 0;
-  let yarnCleanupTimer = null;
-
-  const ensurePawStage = () => {
-    if (pawStage) return pawStage;
-    pawStage = createPawPadStage({
-      zIndex: OVERLAY_Z_INDEX - 1,
-      getAppearance: () => appearance,
-      getPaintDoc: () => paintDoc,
-      onSync: (syncState) => {
-        if (cat) triggerAction(cat, "pawSyncUpdate", syncState);
-      },
-      onClose: () => {
-        if (cat) triggerAction(cat, "pawSyncEnd");
-      },
-    });
-    return pawStage;
-  };
-
-  const openPawPad = (anchorX = null, anchorY = null) => {
-    if (!cat || !shouldRender() || typeof window === "undefined") return false;
-    closeMenu(false);
-    glassHighFive = null;
-    const stage = ensurePawStage();
-    const r = stage.openAt(anchorX, anchorY);
-    if (!r) return false;
-    // 計算零遮擋活貓站位：優先站於毛玻璃肉掌舞台左側面向舞台；左側空間不足改站右側
-    const padGap = Math.round(74 * appearance.scale);
-    const canLeft = r.left >= padGap + 56;
-    const standX = canLeft
-      ? r.left - padGap
-      : Math.min(window.innerWidth - 62, r.left + r.width + padGap);
-    const standY = Math.min(window.innerHeight - 24, Math.max(118, r.top + r.height - 26));
-    cat.pointer.active = false;
-    triggerAction(cat, "pawSyncStart", {
-      standX,
-      standY,
-      stageX: r.left + r.width * 0.5,
-      stageY: r.top + r.height * 0.5,
-    });
-    return true;
-  };
-
-  const closePawPad = (notifyCat = true) => {
-    if (pawStage && pawStage.isOpen()) {
-      pawStage.close(notifyCat);
-    }
-  };
-
-  const triggerHighFive = (targetX = null, targetY = null) => {
-    if (!cat || !shouldRender() || typeof window === "undefined") return false;
-    closeMenu(false);
-    closePawPad(false);
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 720;
-    const hx = Math.round(Math.max(116, Math.min(vw - 116, targetX ?? cat.x)));
-    const hy = Math.round(Math.max(116, Math.min(vh - 126, targetY ?? (cat.y - 92 * appearance.scale))));
-    glassHighFive = {
-      x: hx,
-      y: hy,
-      t: 0,
-      totalDur: 1.92,
-      tilt: hx > vw * 0.5 ? -0.09 : 0.09,
-      scale: Math.max(0.84, Math.min(1.16, 0.86 + appearance.scale * 0.16)),
-    };
-    triggerAction(cat, "highFive");
-    if (pawStage) pawStage.playHighFiveSound();
-    return true;
-  };
-
-  const applyCanvasStyle = (el) => {
-    el.style.position = "fixed";
-    el.style.inset = "0";
-    el.style.width = "100vw";
-    el.style.height = "100vh";
-    el.style.pointerEvents = "none";
-    // Canvas 置於 Shadow DOM 選單正上方一層，讓伸爪與星光粒子可輕探選單邊緣，同時 pointer-events:none 零阻擋選單點擊
-    el.style.zIndex = String(OVERLAY_Z_INDEX + 1);
-    el.style.display = "block";
-    el.setAttribute("aria-hidden", "true");
-    el.dataset.catCompanionOverlay = "1";
-  };
-
-  const syncSize = () => {
-    if (!canvas || !ctx || !cat || typeof window === "undefined") return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    resizeStage(cat, w, h);
-    if (menuOpen) closeMenu(true);
-    if (pawStage?.isOpen()) closePawPad(true);
-  };
-
-  const shouldRender = () => mounted && enabled && !isAutoHiddenNow() && (typeof document === "undefined" || !document.hidden);
-
-  const renderFrame = (now) => {
-    rafId = 0;
-    if (!shouldRender() || !ctx || !cat) {
-      if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
-      return;
-    }
-
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
-    lastNow = now;
-
-    ctx.clearRect(0, 0, cat.w, cat.h);
-    stepCat(cat, dt);
-
-    const clipMeta = CLIP_MAP[cat.clip] || CLIP_MAP.idle;
-    const u = (cat.clipTime / clipMeta.duration) % 1;
-    const pawBoost = cat.pawSync?.active ? 1.14 : 1;
-    const proj = projectPose(
-      cat.clip,
-      u,
-      cat.yaw,
-      cat.x,
-      cat.y,
-      baseScale * appearance.scale * pawBoost,
-      cat.sx,
-      cat.sy,
-      cat.extraAirY,
-      appearance.bodyType,
-      cat.pawSync,
-    );
-
-    drawYarn(ctx, cat.yarn);
-    const behindFront = isCatInsideBoxLayer(cat);
-    if (cat.box) drawBoxBack(ctx, cat.box);
-    if (cat.box && !behindFront) drawBoxFront(ctx, cat.box, appearance, false);
-
-    const lookTarget = cat.pawSync?.active
-      ? { x: cat.pawSync.cursorX, y: cat.pawSync.cursorY }
-      : cat.butterfly
-        ? { x: cat.butterfly.x, y: cat.butterfly.y }
-        : cat.pointer.active
-          ? { x: cat.pointer.x, y: cat.pointer.y }
-          : null;
-    const lookAngle = lookTarget ? Math.atan2(lookTarget.y - proj.head.y, lookTarget.x - proj.head.x) : null;
-
-    ctx.save();
-    if (cat.box && behindFront) applyBoxInteriorClip(ctx, cat.box);
-    drawCosmicCat(ctx, proj, {
-      appearance,
-      paintDoc,
-      showBones,
-      hideShadow: Boolean(cat.inBox),
-      time: cat.time,
-      lookAngle,
-      pawSync: cat.pawSync,
-    });
-    ctx.restore();
-
-    if (cat.box && behindFront) drawBoxFront(ctx, cat.box, appearance, Boolean(cat.inBox));
-    drawButterfly(ctx, cat.butterfly, cat.time);
-    drawCatBubbleAndParticles(ctx, cat, proj, appearance);
-
-    // 貼玻璃壓扁擊掌＋淡霧掌印（置於活貓圖層最上層，呈現貼近螢幕玻璃之透視感）
-    if (glassHighFive) {
-      glassHighFive.t += dt;
-      drawGlassHighFive(ctx, glassHighFive, appearance, paintDoc);
-      if (glassHighFive.t >= glassHighFive.totalDur) {
-        glassHighFive = null;
-      }
-    }
-
-    rafId = window.requestAnimationFrame(renderFrame);
-  };
-
-  const ensureLoop = () => {
-    if (typeof window === "undefined") return;
-    if (shouldRender() && !rafId) {
-      lastNow = performance.now();
-      rafId = window.requestAnimationFrame(renderFrame);
-    } else if (!shouldRender() && rafId) {
-      window.cancelAnimationFrame(rafId);
-      rafId = 0;
-      if (menuOpen) closeMenu(true);
-      if (pawStage?.isOpen()) closePawPad(true);
-      glassHighFive = null;
-      if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
-    }
-  };
-
-  const isPointNearCat = (x, y) => {
-    if (!cat) return false;
-    const hitR = 50 * appearance.scale;
-    return Math.hypot(x - cat.x, y - (cat.y - 30 * appearance.scale)) <= hitR;
-  };
-
-  const isPointOnInteractiveTarget = (x, y) => {
-    if (!cat) return false;
-    if (isPointNearCat(x, y)) return true;
-    if (cat.box) {
-      const b = cat.box;
-      if (Math.abs(x - b.x) <= b.w * 0.68 && Math.abs(y - (b.y - b.h * 0.45)) <= b.h * 0.82) return true;
-    }
-    if (cat.yarn) {
-      if (Math.hypot(x - cat.yarn.x, y - cat.yarn.y) <= cat.yarn.r + 18) return true;
-    }
-    if (cat.butterfly) {
-      if (Math.hypot(x - cat.butterfly.x, y - cat.butterfly.y) <= 28) return true;
-    }
-    return false;
-  };
-
-  const summonToy = (toyKind) => {
-    if (!cat) return;
-    if (toyKind === "box") {
-      triggerAction(cat, "box", {
-        boxScale: 0.74 * appearance.scale,
-        floorY: Math.min(cat.h - 28, Math.max(160, cat.y + 8)),
-      });
-    } else if (toyKind === "butterfly") {
-      triggerAction(cat, "butterfly");
-    } else if (toyKind === "yarn") {
-      triggerAction(cat, "yarn");
-      if (yarnCleanupTimer) clearTimeout(yarnCleanupTimer);
-      yarnCleanupTimer = setTimeout(() => {
-        if (cat?.yarn && Math.hypot(cat.yarn.vx, cat.yarn.vy) < 20) {
-          cat.yarn = null;
-        }
-      }, 14000);
-    }
-  };
-
-  const ensureMenuShadow = () => {
-    if (menuShadow || typeof document === "undefined") return;
-    menuHost = document.createElement("div");
-    menuHost.dataset.catCompanionMenuHost = "1";
-    menuHost.style.position = "fixed";
-    menuHost.style.inset = "0";
-    menuHost.style.pointerEvents = "none";
-    menuHost.style.zIndex = String(OVERLAY_Z_INDEX - 1);
-    menuShadow = menuHost.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = MENU_SHADOW_CSS;
-    menuShadow.appendChild(style);
-    const parent = document.documentElement || document.body;
-    if (parent) parent.appendChild(menuHost);
-  };
-
-  const closeMenu = (notifyCat = true) => {
-    if (menuEl && menuEl.parentNode) {
-      menuEl.parentNode.removeChild(menuEl);
-    }
-    menuEl = null;
-    menuOpen = false;
-    menuState = null;
-    if (notifyCat && cat) {
-      triggerAction(cat, "menuClose");
-    }
-  };
-
-  // 依貓咪目前位置智慧挑選最近且有足夠空間的選單側邊，避免貓奔跑時橫穿選單文字
-  const pickMenuStandSide = (menuLeft, menuWidth) => {
-    const minSpace = Math.round(112 * appearance.scale);
-    const canLeft = menuLeft >= minSpace;
-    const canRight = window.innerWidth - (menuLeft + menuWidth) >= minSpace;
-    if (canLeft && canRight && cat) {
-      const menuMidX = menuLeft + menuWidth * 0.5;
-      return cat.x < menuMidX ? "left" : "right";
-    }
-    if (canRight) return "right";
-    if (canLeft) return "left";
-    return menuLeft > window.innerWidth - (menuLeft + menuWidth) ? "left" : "right";
-  };
-
-  const pokeMenuRow = (rowBtn, label) => {
-    if (!cat || !menuEl || !menuOpen) return;
-    const mr = menuEl.getBoundingClientRect();
-    const br = rowBtn.getBoundingClientRect();
-    const rowMidY = br.top + br.height * 0.5;
-    const side = menuState?.standSide || pickMenuStandSide(mr.left, mr.width);
-    const standLeft = side === "left";
-    const standOffset = Math.round(52 * appearance.scale);
-    const standX = standLeft ? mr.left - standOffset : mr.right + standOffset;
-    const standY = Math.min(window.innerHeight - 24, Math.max(106, rowMidY + 24));
-    cat.pointer.active = false;
-    triggerAction(cat, "menuPeek", {
-      x: standX,
-      y: standY,
-      menuX: standLeft ? mr.left : mr.right,
-      menuY: rowMidY,
-      label,
-    });
-  };
-
-  const runMenuAction = (actionId) => {
-    const sel = menuState?.selectedText || "";
-    const mx = menuState?.x ?? null;
-    const my = menuState?.y ?? null;
-    closeMenu(true);
-    if (!cat) return;
-
-    if (actionId === "copy" && sel) {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(sel).catch(() => {});
-      }
-      triggerAction(cat, "purrTurn");
-      cat.meowBubble = "✦";
-      cat.meowTimer = 0.85;
-    } else if (actionId === "paw") {
-      openPawPad(mx != null ? mx + 120 : null, my != null ? my + 120 : null);
-    } else if (actionId === "highfive") {
-      triggerHighFive();
-    } else if (actionId === "yarn") {
-      summonToy("yarn");
-    } else if (actionId === "butterfly") {
-      summonToy("butterfly");
-    } else if (actionId === "box") {
-      summonToy("box");
-    } else if (actionId === "roll") {
-      triggerAction(cat, "roll");
-    } else if (actionId === "toggle_munchkin") {
-      const nextBody = appearance.bodyType === "munchkin" ? "standard" : "munchkin";
-      const nextApp = api.updateAppearance({ bodyType: nextBody });
-      triggerAction(cat, "purrTurn");
-      cat.meowBubble = "✦";
-      cat.meowTimer = 0.85;
-      if (onAppearanceChange) onAppearanceChange({ appearance: nextApp, clearPaint: false });
-    } else if (actionId === "cycle_coat") {
-      const curIdx = COAT_IDS.indexOf(appearance.coat);
-      const nextCoatId = COAT_IDS[(curIdx + 1 + COAT_IDS.length) % COAT_IDS.length];
-      const nextCoat = COATS[nextCoatId] || COATS.jerry_blue;
-      paintDoc = null;
-      const nextApp = api.updateAppearance({ coat: nextCoatId });
-      triggerAction(cat, "purrTurn");
-      cat.meowBubble = "✦";
-      cat.meowTimer = 0.85;
-      if (onAppearanceChange) {
-        onAppearanceChange({ appearance: { ...nextApp, name: nextCoat.name }, clearPaint: true });
-      }
-    } else if (actionId === "studio") {
-      if (onOpenStudio) {
-        onOpenStudio();
-      } else if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-        try {
-          chrome.runtime.sendMessage({ type: "CAT_OPEN_STUDIO" });
-        } catch {
-          // 忽略非擴充背景環境
-        }
-      }
-    } else if (actionId === "hide") {
-      api.setEnabled(false);
-      if (onToggleEnabled) onToggleEnabled(false);
-    }
-  };
-
-  const openMenuAt = (clientX, clientY, { selectedText = "" } = {}) => {
-    if (!cat || !shouldRender() || typeof document === "undefined" || typeof window === "undefined") return false;
-    ensureMenuShadow();
-    if (!menuShadow) return false;
-    closePawPad(true);
-    closeMenu(false);
-
-    const sel = String(selectedText || "").trim();
-    const menuW = 210;
-    const estH = sel ? 386 : 356;
-    const left = Math.round(Math.max(12, Math.min(window.innerWidth - menuW - 12, clientX)));
-    const top = Math.round(Math.max(16, Math.min(window.innerHeight - estH - 14, clientY)));
-
-    const panel = document.createElement("div");
-    panel.className = "cat-ctx";
-    panel.setAttribute("role", "menu");
-    panel.setAttribute("aria-label", "貓咪互動選單");
-    panel.style.left = `${left}px`;
-    panel.style.top = `${top}px`;
-
-    const head = document.createElement("p");
-    head.className = "cat-ctx-head";
-    head.textContent = contextMenuMode === "page" ? "Shift+右鍵 原生" : "Alt+右鍵";
-    panel.appendChild(head);
-
-    const coatMeta = COATS[appearance.coat] || COATS.jerry_blue;
-    const isMunchkin = appearance.bodyType === "munchkin";
-    const items = [];
-    if (sel) {
-      items.push({ id: "copy", icon: "copy", label: "複製", meta: `${sel.length}字`, bubble: "✦" });
-    }
-    items.push(
-      { id: "paw", icon: "paw", label: "捏肉球", meta: "", bubble: "♡" },
-      { id: "highfive", icon: "highfive", label: "擊掌", meta: "", bubble: "✦" },
-      { id: "yarn", icon: "yarn", label: "毛線球", meta: "", bubble: "✦" },
-      { id: "butterfly", icon: "butterfly", label: "蝴蝶", meta: "", bubble: "✦" },
-      { id: "box", icon: "box", label: "紙箱", meta: "", bubble: "✦" },
-      { id: "roll", icon: "roll", label: "翻肚", meta: "", bubble: "♡" },
-      {
-        id: "toggle_munchkin",
-        icon: "munchkin",
-        label: "短腿",
-        meta: isMunchkin ? "曼赤肯" : "標準",
-        bubble: "✦",
-      },
-      { id: "cycle_coat", icon: "coat", label: "換花色", meta: coatMeta.name, bubble: "✦" },
-      { id: "studio", icon: "studio", label: "塗裝工坊", meta: "", bubble: "✦" },
-      { id: "hide", icon: "hide", label: "收起", meta: "", bubble: "~", muted: true },
-    );
-
-    for (const item of items) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = item.muted ? "cat-ctx-item is-muted" : "cat-ctx-item";
-      btn.setAttribute("role", "menuitem");
-      btn.dataset.action = item.id;
-
-      const icoSpan = document.createElement("span");
-      icoSpan.className = "cat-ctx-ico";
-      icoSpan.appendChild(createMenuSvgIcon(item.icon));
-
-      const lblSpan = document.createElement("span");
-      lblSpan.textContent = item.label;
-
-      const metaSpan = document.createElement("span");
-      metaSpan.className = "cat-ctx-meta";
-      metaSpan.textContent = item.meta;
-
-      btn.append(icoSpan, lblSpan, metaSpan);
-      btn.addEventListener("pointerenter", () => pokeMenuRow(btn, item.bubble));
-      btn.addEventListener("focus", () => pokeMenuRow(btn, item.bubble));
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        runMenuAction(item.id);
-      });
-      panel.appendChild(btn);
-    }
-
-    menuShadow.appendChild(panel);
-    menuEl = panel;
-    menuOpen = true;
-    const standSide = pickMenuStandSide(left, menuW);
-    menuState = { x: left, y: top, selectedText: sel, standSide };
-
-    // 讓貓咪從最近一側快速奔到選單旁蹲守準備伸爪戳選項，不橫穿選單擋字！
-    const standLeft = standSide === "left";
-    const standOffset = Math.round(52 * appearance.scale);
-    const standX = standLeft ? left - standOffset : left + menuW + standOffset;
-    const standY = Math.min(window.innerHeight - 24, Math.max(106, top + 68));
-    cat.pointer.active = false;
-    triggerAction(cat, "menuPeek", {
-      x: standX,
-      y: standY,
-      menuX: standLeft ? left : left + menuW,
-      menuY: top + 34,
-      label: "✦",
-    });
-    return true;
-  };
-
-  const isEventInsideMenu = (e) => {
-    if (!menuHost) return false;
-    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-    return path.includes(menuHost) || (menuEl ? path.includes(menuEl) : false);
-  };
-
-  const onPointerMove = (e) => {
-    if (!cat || !shouldRender()) return;
-    if (menuOpen || pawStage?.isOpen()) {
-      // 選單或肉掌舞台開啟期間，活貓專心守在旁側同步反應，不中途追游標跑開
-      cat.pointer.active = false;
-      return;
-    }
-    const offsetX = appearance.moodMode === "quiet" ? 0 : 24;
-    const offsetY = appearance.moodMode === "quiet" ? 0 : 30;
-    setPointer(cat, e.clientX + offsetX, Math.min(window.innerHeight - 24, e.clientY + offsetY), true);
-  };
-
-  const onPointerLeave = () => {
-    if (!cat) return;
-    setPointer(cat, cat.pointer.x, cat.pointer.y, false);
-  };
-
-  // 被動監聽點擊：不呼叫 preventDefault，確保 0 干擾網頁任何按鈕、連結或表單點擊
-  const onPointerDown = (e) => {
-    if (!cat || !shouldRender()) return;
-    if (pawStage?.isOpen()) {
-      if (pawStage.isEventInside(e)) return;
-      closePawPad(true);
-      return;
-    }
-    if (menuOpen) {
-      if (isEventInsideMenu(e)) return;
-      closeMenu(true);
-      return;
-    }
-    if (e.button !== 0) return;
-    if (interactBoxAt(cat, e.clientX, e.clientY)) return;
-    if (isPointNearCat(e.clientX, e.clientY)) {
-      const now = Date.now();
-      if (now - lastCatClickAt < 450) {
-        // 雙擊活貓 → 跳起貼玻璃壓扁擊掌＋淡霧掌印！
-        triggerHighFive();
-      } else {
-        triggerAction(cat, "purrTurn");
-      }
-      lastCatClickAt = now;
-    }
-  };
-
-  const onContextMenu = (e) => {
-    if (!enableContextMenu || !cat || !shouldRender()) return;
-    if (pawStage?.isOpen() && pawStage.isEventInside(e)) {
-      e.preventDefault();
-      return;
-    }
-    if (isEventInsideMenu(e)) {
-      e.preventDefault();
-      return;
-    }
-    const hitTarget = isPointOnInteractiveTarget(e.clientX, e.clientY);
-    const isEditable = isEditableDomTarget(e.target);
-    const allow = shouldTriggerContextMenu({
-      mode: contextMenuMode,
-      shiftKey: Boolean(e.shiftKey),
-      altKey: Boolean(e.altKey),
-      hitTarget,
-      isEditable,
-    });
-    if (!allow) {
-      if (menuOpen) closeMenu(true);
-      return;
-    }
-    e.preventDefault();
-    const sel = typeof window !== "undefined" ? window.getSelection?.()?.toString().trim() || "" : "";
-    openMenuAt(e.clientX, e.clientY, { selectedText: sel });
-  };
-
-  const onKeyDown = (e) => {
-    if (e.key === "Escape") {
-      if (pawStage?.isOpen()) {
-        closePawPad(true);
-        return;
-      }
-      if (menuOpen) {
-        closeMenu(true);
-        return;
-      }
-    }
-    if (!enableHotkeys || !e.altKey || !e.shiftKey) return;
-    const key = String(e.key || "").toUpperCase();
-    if (key === "C") {
-      api.setEnabled(!enabled);
-      if (onToggleEnabled) onToggleEnabled(enabled);
-    } else if (key === "B" && shouldRender()) {
-      summonToy("box");
-    } else if (key === "F" && shouldRender()) {
-      summonToy("butterfly");
-    } else if (key === "Y" && shouldRender()) {
-      summonToy("yarn");
-    }
-  };
-
-  const onVisibilityChange = () => ensureLoop();
-
-  const api = {
-    mount(container = null) {
-      if (mounted || typeof document === "undefined" || typeof window === "undefined") return api;
-      const target = container || document.documentElement || document.body;
-      if (!target) return api;
-
-      canvas = document.createElement("canvas");
-      applyCanvasStyle(canvas);
-      target.appendChild(canvas);
-      ctx = canvas.getContext("2d");
-
-      const w0 = window.innerWidth || 1280;
-      const h0 = window.innerHeight || 720;
-      cat = createCatState(w0, h0, {
-        bodyType: appearance.bodyType,
-        moodMode: appearance.moodMode,
-        withYarn: false,
-      });
-      cat.time = 0.1;
-      cat.x = Math.max(96, w0 - 88);
-      cat.y = Math.max(130, h0 - 46);
-      cat.yaw = Math.PI * 0.68;
-      cat.targetYaw = Math.PI * 0.68;
-
-      mounted = true;
-      syncSize();
-
-      window.addEventListener("resize", syncSize, { passive: true });
-      window.addEventListener("pointermove", onPointerMove, { passive: true });
-      window.addEventListener("pointerleave", onPointerLeave, { passive: true });
-      window.addEventListener("pointerdown", onPointerDown, { passive: true });
-      window.addEventListener("contextmenu", onContextMenu);
-      window.addEventListener("keydown", onKeyDown);
-      document.addEventListener("visibilitychange", onVisibilityChange);
-
-      ensureLoop();
-      return api;
-    },
-
-    destroy() {
-      if (!mounted) return;
-      mounted = false;
-      closeMenu(false);
-      if (pawStage) {
-        pawStage.destroy();
-        pawStage = null;
-      }
-      glassHighFive = null;
-      if (rafId && typeof window !== "undefined") {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      if (yarnCleanupTimer) {
-        clearTimeout(yarnCleanupTimer);
-        yarnCleanupTimer = null;
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("resize", syncSize);
-        window.removeEventListener("pointermove", onPointerMove);
-        window.removeEventListener("pointerleave", onPointerLeave);
-        window.removeEventListener("pointerdown", onPointerDown);
-        window.removeEventListener("contextmenu", onContextMenu);
-        window.removeEventListener("keydown", onKeyDown);
-      }
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-      }
-      if (canvas && canvas.parentNode) {
-        canvas.parentNode.removeChild(canvas);
-      }
-      if (menuHost && menuHost.parentNode) {
-        menuHost.parentNode.removeChild(menuHost);
-      }
-      canvas = null;
-      ctx = null;
-      menuHost = null;
-      menuShadow = null;
-      menuEl = null;
-      cat = null;
-    },
-
-    updateAppearance(patch = {}) {
-      appearance = normalizeAppearance({ ...appearance, ...patch });
-      if (cat) {
-        cat.bodyType = appearance.bodyType;
-        cat.moodMode = appearance.moodMode;
-      }
-      return { ...appearance };
-    },
-
-    setPaintDocument(doc) {
-      paintDoc = doc ?? null;
-    },
-
-    setEnabled(next) {
-      enabled = Boolean(next);
-      ensureLoop();
-    },
-
-    setShowBones(next) {
-      showBones = Boolean(next);
-    },
-
-    setMoodMode(mode) {
-      return api.updateAppearance({ moodMode: mode });
-    },
-
-    setScale(scale) {
-      return api.updateAppearance({ scale: clampCompanionScale(scale) });
-    },
-
-    setContextMenuMode(mode) {
-      contextMenuMode = normalizeContextMenuMode(mode);
-      return contextMenuMode;
-    },
-
-    setHiddenDomains(domains = []) {
-      extraHiddenDomains = Array.isArray(domains) ? [...domains] : [];
-      ensureLoop();
-    },
-
-    setAutoHideOnMeeting(next) {
-      autoHideOnMeeting = Boolean(next);
-      ensureLoop();
-    },
-
-    openContextMenuAt: (x, y, opts) => openMenuAt(x, y, opts),
-    closeContextMenu: () => closeMenu(true),
-    openPawPad: (x, y) => openPawPad(x, y),
-    closePawPad: () => closePawPad(true),
-    triggerHighFive: (x, y) => triggerHighFive(x, y),
-
-    summonBox: () => summonToy("box"),
-    summonButterfly: () => summonToy("butterfly"),
-    tossYarn: () => summonToy("yarn"),
-    summonToy,
-
-    triggerAction(action, payload = null) {
-      if (cat) triggerAction(cat, action, payload);
-    },
-
-    pet() {
-      if (cat) triggerAction(cat, "purrTurn");
-    },
-
-    getStatus() {
-      return {
-        mounted,
-        enabled,
-        autoHidden: isAutoHiddenNow(),
-        active: shouldRender(),
-        contextMenuMode,
-        menuOpen,
-        pawPadOpen: Boolean(pawStage?.isOpen()),
-        highFiveActive: Boolean(glassHighFive),
-        appearance: { ...appearance },
-        clip: cat?.clip ?? "idle",
-        catPos: cat ? { x: Math.round(cat.x), y: Math.round(cat.y) } : null,
-      };
-    },
-  };
-
-  return api;
-}
-
-__exp["OVERLAY_Z_INDEX"] = OVERLAY_Z_INDEX;
-__exp["SCALE_MIN"] = SCALE_MIN;
-__exp["SCALE_MAX"] = SCALE_MAX;
-__exp["CONTEXT_MENU_MODES"] = CONTEXT_MENU_MODES;
-__exp["DEFAULT_CONTEXT_MENU_MODE"] = DEFAULT_CONTEXT_MENU_MODE;
-__exp["DEFAULT_HIDDEN_DOMAINS"] = DEFAULT_HIDDEN_DOMAINS;
-__exp["extractHostname"] = extractHostname;
-__exp["shouldAutoHideForHost"] = shouldAutoHideForHost;
-__exp["clampCompanionScale"] = clampCompanionScale;
-__exp["normalizeContextMenuMode"] = normalizeContextMenuMode;
-__exp["shouldTriggerContextMenu"] = shouldTriggerContextMenu;
-__exp["createCompanionOverlay"] = createCompanionOverlay;
-
-},
-"src/shared/storageAdapter.js": function (__exp, __req) {
-// 管什麼：跨環境統一本機儲存層（擴充走 chrome.storage.local 跨分頁即時同步，網頁版走 localStorage＋同頁事件匯流排）。
-// 誰呼叫：popup.js、content.js、studioApp.js、webApp.js 與自動化測試。
-// 關鍵數值：MAX_SLOTS（6 個自訂貓咪槽位）、STORAGE_KEY / COMMAND_KEY（免 tabs 權限派送玩具指令）。
-
-const { createDefaultAppearance, normalizeAppearance } = __req("src/core/coats.js");
-const { DEFAULT_CONTEXT_MENU_MODE, clampCompanionScale, extractHostname, normalizeContextMenuMode } = __req("src/core/companionRuntime.js");
-
-const STORAGE_KEY = "cat_companion_state_v1";
-const COMMAND_KEY = "cat_companion_cmd_v1";
-const MAX_SLOTS = 6;
-const DEFAULT_CAT_NAME = "傑利";
-
-const STATE_EVENT_NAME = "cat-companion:state-changed";
-const CMD_EVENT_NAME = "cat-companion:toy-command";
-let slotSeq = 0;
-
-function hasChromeStorage() {
-  return typeof chrome !== "undefined" && Boolean(chrome?.storage?.local);
-}
-
-function sanitizeName(raw, fallback = DEFAULT_CAT_NAME) {
-  const s = String(raw ?? "").trim().slice(0, 20);
-  return s || fallback;
-}
-
-function normalizeHiddenDomains(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const item of raw) {
-    const host = extractHostname(item);
-    if (host && !seen.has(host)) {
-      seen.add(host);
-      out.push(host);
-    }
-  }
-  return out.slice(0, 40);
-}
-
-// 同時相容核心欄位名（coat / material）與別名（coatId / materialId），確保設定與匯入配方不漏欄位
-function normalizeStudioAppearance(raw = {}) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const mapped = {
-    ...src,
-    coat: src.coat ?? src.coatId ?? "jerry_blue",
-    material: src.material ?? src.materialId ?? "short_fur",
-    materialStrength: src.materialStrength ?? 0.55,
-  };
-  const core = normalizeAppearance(mapped);
-  return {
-    ...core,
-    name: sanitizeName(src.name, DEFAULT_CAT_NAME),
-  };
-}
-
-function normalizePaintData(raw) {
-  if (!raw || typeof raw !== "object" || !raw.views || typeof raw.views !== "object") {
-    return null;
-  }
-  return {
-    version: Number(raw.version) || 1,
-    size: Number(raw.size) || 256,
-    format: raw.format === "rle" ? "rle" : "png",
-    baseCoatId: typeof raw.baseCoatId === "string" ? raw.baseCoatId : "jerry_blue",
-    hasCustomEdits: Boolean(raw.hasCustomEdits),
-    views: {
-      front: raw.views.front || null,
-      back: raw.views.back || null,
-      left: raw.views.left || null,
-      right: raw.views.right || null,
-    },
-  };
-}
-
-function normalizeSlot(raw, fallbackIdx = 0) {
-  if (!raw || typeof raw !== "object") return null;
-  const appearance = normalizeStudioAppearance(raw.appearance || {});
-  const name = sanitizeName(raw.name || appearance.name, `自訂貓 ${fallbackIdx + 1}`);
-  appearance.name = name;
-  return {
-    id: String(raw.id || `slot_${Date.now()}_${fallbackIdx}`),
-    name,
-    updatedAt: Number(raw.updatedAt) || Date.now(),
-    appearance,
-    paintData: normalizePaintData(raw.paintData),
-  };
-}
-
-function createDefaultState() {
-  const base = createDefaultAppearance();
-  return {
-    version: 1,
-    enabled: true,
-    autoHideOnMeeting: true,
-    hiddenDomains: [],
-    contextMenuMode: DEFAULT_CONTEXT_MENU_MODE,
-    moodMode: "lively",
-    scale: 1.0,
-    appearance: {
-      ...base,
-      coat: "jerry_blue",
-      bodyType: "munchkin",
-      material: "short_fur",
-      materialStrength: 0.55,
-      earStyle: "classic",
-      faceStyle: "star",
-      accessory: "none",
-      scale: 1.0,
-      moodMode: "lively",
-      paintEnabled: true,
-      name: DEFAULT_CAT_NAME,
-    },
-    paintData: null,
-    savedSlots: [],
-    activeSlotId: null,
-    updatedAt: 0,
-  };
-}
-
-function normalizeState(raw = {}) {
-  const def = createDefaultState();
-  const src = raw && typeof raw === "object" ? raw : {};
-  const scale = clampCompanionScale(src.scale ?? src.appearance?.scale ?? def.scale);
-  const moodMode = (src.moodMode ?? src.appearance?.moodMode) === "quiet" ? "quiet" : "lively";
-  const appearance = normalizeStudioAppearance({
-    ...(src.appearance || {}),
-    scale,
-    moodMode,
-  });
-  const savedSlots = Array.isArray(src.savedSlots)
-    ? src.savedSlots.map((s, idx) => normalizeSlot(s, idx)).filter(Boolean).slice(0, MAX_SLOTS)
-    : [];
-  const activeSlotId =
-    typeof src.activeSlotId === "string" && savedSlots.some((s) => s.id === src.activeSlotId)
-      ? src.activeSlotId
-      : null;
-
-  return {
-    version: 1,
-    enabled: typeof src.enabled === "boolean" ? src.enabled : def.enabled,
-    autoHideOnMeeting: typeof src.autoHideOnMeeting === "boolean" ? src.autoHideOnMeeting : def.autoHideOnMeeting,
-    hiddenDomains: normalizeHiddenDomains(src.hiddenDomains),
-    contextMenuMode: normalizeContextMenuMode(src.contextMenuMode),
-    moodMode,
-    scale,
-    appearance,
-    paintData: normalizePaintData(src.paintData),
-    savedSlots,
-    activeSlotId,
-    updatedAt: Number(src.updatedAt) || 0,
-  };
-}
-
-function isExtensionContext() {
-  return hasChromeStorage();
-}
-
-async function loadState() {
-  if (hasChromeStorage()) {
-    return new Promise((resolve) => {
-      chrome.storage.local.get([STORAGE_KEY], (res) => {
-        if (chrome.runtime?.lastError) {
-          resolve(createDefaultState());
-          return;
-        }
-        resolve(normalizeState(res?.[STORAGE_KEY]));
-      });
-    });
-  }
-  if (typeof window !== "undefined" && window.localStorage) {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) return normalizeState(JSON.parse(raw));
-    } catch {
-      // 忽略損毀資料，安全回退預設藍灰曼赤肯傑利
-    }
-  }
-  return createDefaultState();
-}
-
-async function saveState(patchOrState) {
-  const current = await loadState();
-  const mergedAppearance =
-    patchOrState && typeof patchOrState.appearance === "object"
-      ? { ...current.appearance, ...patchOrState.appearance }
-      : { ...current.appearance };
-
-  if (patchOrState && "scale" in patchOrState) {
-    mergedAppearance.scale = patchOrState.scale;
-  }
-  if (patchOrState && "moodMode" in patchOrState) {
-    mergedAppearance.moodMode = patchOrState.moodMode;
-  }
-
-  const next = normalizeState({
-    ...current,
-    ...patchOrState,
-    appearance: mergedAppearance,
-    updatedAt: Date.now(),
-  });
-
-  if (hasChromeStorage()) {
-    await new Promise((resolve, reject) => {
-      chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
-        if (chrome.runtime?.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-        resolve();
-      });
-    });
-  } else if (typeof window !== "undefined" && window.localStorage) {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    window.dispatchEvent(new CustomEvent(STATE_EVENT_NAME, { detail: next }));
-  }
-
-  return next;
-}
-
-async function saveSlot({ id = null, name, appearance, paintData = null }) {
-  const current = await loadState();
-  const slots = [...current.savedSlots];
-  slotSeq += 1;
-  const slotId = id || `slot_${Date.now().toString(36)}_${slotSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const normalized = normalizeSlot({ id: slotId, name, appearance, paintData, updatedAt: Date.now() }, slots.length);
-  const existingIdx = slots.findIndex((s) => s.id === slotId);
-  if (existingIdx >= 0) {
-    slots[existingIdx] = normalized;
-  } else {
-    if (slots.length >= MAX_SLOTS) {
-      slots.pop();
-    }
-    slots.unshift(normalized);
-  }
-  const next = await saveState({
-    savedSlots: slots,
-    activeSlotId: normalized.id,
-    appearance: normalized.appearance,
-    paintData: normalized.paintData,
-  });
-  return { state: next, slot: normalized };
-}
-
-async function deleteSlot(slotId) {
-  const current = await loadState();
-  const slots = current.savedSlots.filter((s) => s.id !== slotId);
-  const activeSlotId = current.activeSlotId === slotId ? null : current.activeSlotId;
-  return saveState({ savedSlots: slots, activeSlotId });
-}
-
-async function applySlot(slotId) {
-  const current = await loadState();
-  const slot = current.savedSlots.find((s) => s.id === slotId);
-  if (!slot) return current;
-  return saveState({
-    activeSlotId: slot.id,
-    appearance: {
-      ...slot.appearance,
-      scale: current.scale,
-      moodMode: current.moodMode,
-    },
-    paintData: slot.paintData,
-  });
-}
-
-function subscribeState(callback) {
-  if (typeof callback !== "function") return () => {};
-
-  if (hasChromeStorage()) {
-    const handler = (changes, area) => {
-      if (area !== "local" || !changes[STORAGE_KEY]) return;
-      callback(normalizeState(changes[STORAGE_KEY].newValue));
-    };
-    chrome.storage.onChanged.addListener(handler);
-    return () => chrome.storage.onChanged.removeListener(handler);
-  }
-
-  if (typeof window === "undefined") return () => {};
-  const onLocal = (e) => {
-    if (e.detail) callback(normalizeState(e.detail));
-  };
-  const onCrossTab = (e) => {
-    if (e.key !== STORAGE_KEY || !e.newValue) return;
-    try {
-      callback(normalizeState(JSON.parse(e.newValue)));
-    } catch {
-      // 忽略無效 JSON
-    }
-  };
-  window.addEventListener(STATE_EVENT_NAME, onLocal);
-  window.addEventListener("storage", onCrossTab);
-  return () => {
-    window.removeEventListener(STATE_EVENT_NAME, onLocal);
-    window.removeEventListener("storage", onCrossTab);
-  };
-}
-
-// 免 tabs 權限派送即時互動道具指令（box / butterfly / yarn / pet）
-async function dispatchToyCommand(kind) {
-  const cmd = {
-    kind: String(kind || "box"),
-    ts: Date.now(),
-    nonce: Math.random().toString(36).slice(2, 8),
-  };
-  if (hasChromeStorage()) {
-    await new Promise((resolve) => {
-      chrome.storage.local.set({ [COMMAND_KEY]: cmd }, () => resolve());
-    });
-  } else if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(COMMAND_KEY, JSON.stringify(cmd));
-    } catch {
-      // 忽略寫入失敗
-    }
-    window.dispatchEvent(new CustomEvent(CMD_EVENT_NAME, { detail: cmd }));
-  }
-  return cmd;
-}
-
-function subscribeToyCommands(callback) {
-  if (typeof callback !== "function") return () => {};
-  let lastNonce = "";
-
-  const emitIfFresh = (cmd) => {
-    if (!cmd || typeof cmd !== "object" || !cmd.kind) return;
-    if (cmd.nonce && cmd.nonce === lastNonce) return;
-    if (Date.now() - (Number(cmd.ts) || 0) > 6000) return;
-    lastNonce = cmd.nonce || `${cmd.ts}`;
-    callback(cmd);
-  };
-
-  if (hasChromeStorage()) {
-    const handler = (changes, area) => {
-      if (area !== "local" || !changes[COMMAND_KEY]) return;
-      emitIfFresh(changes[COMMAND_KEY].newValue);
-    };
-    chrome.storage.onChanged.addListener(handler);
-    return () => chrome.storage.onChanged.removeListener(handler);
-  }
-
-  if (typeof window === "undefined") return () => {};
-  const onLocal = (e) => emitIfFresh(e.detail);
-  const onStorage = (e) => {
-    if (e.key !== COMMAND_KEY || !e.newValue) return;
-    try {
-      emitIfFresh(JSON.parse(e.newValue));
-    } catch {
-      // 忽略無效指令
-    }
-  };
-  window.addEventListener(CMD_EVENT_NAME, onLocal);
-  window.addEventListener("storage", onStorage);
-  return () => {
-    window.removeEventListener(CMD_EVENT_NAME, onLocal);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
-// 匯出／匯入完整貓咪配方（含外觀設定與四視圖塗裝資料）
-function exportRecipeBundle({ name, appearance, paintData = null }) {
-  const normApp = normalizeStudioAppearance({ ...appearance, name });
-  return JSON.stringify(
-    {
-      schema: "cat-companion-recipe",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      name: normApp.name,
-      appearance: normApp,
-      paintData: normalizePaintData(paintData),
-    },
-    null,
-    2,
-  );
-}
-
-function importRecipeBundle(rawInput) {
-  try {
-    const parsed = typeof rawInput === "string" ? JSON.parse(rawInput) : rawInput;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { ok: false, error: "配方格式不正確，請選擇本工作室匯出的配方檔。" };
-    }
-    const rawApp = parsed.appearance && typeof parsed.appearance === "object" ? parsed.appearance : parsed;
-    const appearance = normalizeStudioAppearance({ ...rawApp, name: parsed.name || rawApp.name });
-    const paintData = normalizePaintData(parsed.paintData);
-    return {
-      ok: true,
-      name: appearance.name,
-      appearance,
-      paintData,
-    };
-  } catch (err) {
-    return { ok: false, error: `無法讀取配方：${err.message}` };
-  }
-}
-
-__exp["STORAGE_KEY"] = STORAGE_KEY;
-__exp["COMMAND_KEY"] = COMMAND_KEY;
-__exp["MAX_SLOTS"] = MAX_SLOTS;
-__exp["DEFAULT_CAT_NAME"] = DEFAULT_CAT_NAME;
-__exp["normalizeStudioAppearance"] = normalizeStudioAppearance;
-__exp["createDefaultState"] = createDefaultState;
-__exp["normalizeState"] = normalizeState;
-__exp["isExtensionContext"] = isExtensionContext;
-__exp["loadState"] = loadState;
-__exp["saveState"] = saveState;
-__exp["saveSlot"] = saveSlot;
-__exp["deleteSlot"] = deleteSlot;
-__exp["applySlot"] = applySlot;
-__exp["subscribeState"] = subscribeState;
-__exp["dispatchToyCommand"] = dispatchToyCommand;
-__exp["subscribeToyCommands"] = subscribeToyCommands;
-__exp["exportRecipeBundle"] = exportRecipeBundle;
-__exp["importRecipeBundle"] = importRecipeBundle;
-
-},
-"src/studio/colorPicker.js": function (__exp, __req) {
-// 管什麼：工作室專屬輕量互動調色盤（2D 飽和度/明度方塊＋色相滑條＋Hex 輸入＋12 顆自然貓毛色票＋最近 6 色）。
-// 誰呼叫：studioApp.js 左側工具欄。
-// 關鍵數值：NATURAL_CAT_SWATCHES（12 顆自然毛色與眼色）、RECENT_LIMIT（6 色）。
-
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-const NATURAL_CAT_SWATCHES = [
-  { hex: "#6E7E91", label: "藍灰傑利" },
-  { hex: "#DFE4EA", label: "奶油淺灰" },
-  { hex: "#FFFDF7", label: "牛奶純白" },
-  { hex: "#F2E6D2", label: "暹羅象牙" },
-  { hex: "#EB8B38", label: "暖橘虎斑" },
-  { hex: "#B85314", label: "焦糖深橘" },
-  { hex: "#4A3228", label: "焦糖深棕" },
-  { hex: "#1B1E28", label: "曜石炭黑" },
-  { hex: "#F29BA8", label: "蜜桃粉紅" },
-  { hex: "#F5B841", label: "琥珀金黃" },
-  { hex: "#46C46E", label: "翡翠亮綠" },
-  { hex: "#64C8FF", label: "冰霜淡藍" },
-];
-
-const RECENT_LIMIT = 6;
-
-function hsvToRgb(h, s, v) {
-  const hh = (((h % 360) + 360) % 360) / 60;
-  const c = v * s;
-  const x = c * (1 - Math.abs((hh % 2) - 1));
-  const m = v - c;
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  if (hh < 1) [r, g, b] = [c, x, 0];
-  else if (hh < 2) [r, g, b] = [x, c, 0];
-  else if (hh < 3) [r, g, b] = [0, c, x];
-  else if (hh < 4) [r, g, b] = [0, x, c];
-  else if (hh < 5) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
-}
-
-function rgbToHsv(r, g, b) {
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  const d = max - min;
-  let h = 0;
-  if (d > 0.0001) {
-    if (max === rn) h = 60 * (((gn - bn) / d) % 6);
-    else if (max === gn) h = 60 * ((bn - rn) / d + 2);
-    else h = 60 * ((rn - gn) / d + 4);
-  }
-  if (h < 0) h += 360;
-  const s = max === 0 ? 0 : d / max;
-  return [h, s, max];
-}
-
-function hexToRgb(hex) {
-  const m = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || "").trim());
-  if (!m) return null;
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-function rgbToHex(r, g, b) {
-  const h = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0").toUpperCase();
-  return `#${h(r)}${h(g)}${h(b)}`;
-}
-
-function createColorPicker(container, { initialColor = "#EB8B38", onChange = null } = {}) {
-  let hue = 28;
-  let sat = 0.76;
-  let val = 0.92;
-  let currentHex = "#EB8B38";
-  const recentColors = ["#6E7E91", "#EB8B38", "#1B1E28", "#FAF6F0", "#F29BA8", "#F5B841"];
-
-  const wrap = document.createElement("div");
-  wrap.className = "cp-root";
-
-  // 2D 飽和度／明度方塊
-  const svWrap = document.createElement("div");
-  svWrap.className = "cp-sv-wrap";
-  const svCanvas = document.createElement("canvas");
-  svCanvas.className = "cp-sv-canvas";
-  svCanvas.width = 216;
-  svCanvas.height = 112;
-  const svKnob = document.createElement("div");
-  svKnob.className = "cp-sv-knob";
-  svWrap.append(svCanvas, svKnob);
-
-  // 色相滑條
-  const hueWrap = document.createElement("div");
-  hueWrap.className = "cp-hue-wrap";
-  const hueInput = document.createElement("input");
-  hueInput.type = "range";
-  hueInput.min = "0";
-  hueInput.max = "359";
-  hueInput.step = "1";
-  hueInput.className = "cp-hue-slider";
-  hueInput.setAttribute("aria-label", "色相");
-  hueWrap.appendChild(hueInput);
-
-  // 當前預覽色點 ＋ Hex 輸入框
-  const hexRow = document.createElement("div");
-  hexRow.className = "cp-hex-row";
-  const previewDot = document.createElement("span");
-  previewDot.className = "cp-preview-dot";
-  const hexInput = document.createElement("input");
-  hexInput.type = "text";
-  hexInput.maxLength = 7;
-  hexInput.spellcheck = false;
-  hexInput.className = "cp-hex-input";
-  hexInput.setAttribute("aria-label", "十六進位色碼");
-  hexRow.append(previewDot, hexInput);
-
-  // 12 顆自然貓毛色票
-  const swatchLabel = document.createElement("div");
-  swatchLabel.className = "cp-sub-label";
-  swatchLabel.textContent = "自然貓毛色票";
-  const swatchGrid = document.createElement("div");
-  swatchGrid.className = "cp-swatch-grid";
-
-  const swatchButtons = [];
-  for (const item of NATURAL_CAT_SWATCHES) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "cp-swatch";
-    btn.style.backgroundColor = item.hex;
-    btn.title = `${item.label} (${item.hex})`;
-    btn.setAttribute("aria-label", item.label);
-    btn.dataset.hex = item.hex;
-    btn.addEventListener("click", () => {
-      api.setColor(item.hex, false);
-    });
-    swatchGrid.appendChild(btn);
-    swatchButtons.push(btn);
-  }
-
-  // 最近使用 6 色
-  const recentLabel = document.createElement("div");
-  recentLabel.className = "cp-sub-label";
-  recentLabel.textContent = "最近使用";
-  const recentRow = document.createElement("div");
-  recentRow.className = "cp-recent-row";
-
-  wrap.append(svWrap, hueWrap, hexRow, swatchLabel, swatchGrid, recentLabel, recentRow);
-  container.appendChild(wrap);
-
-  const svCtx = svCanvas.getContext("2d");
-
-  const renderSvSquare = () => {
-    if (!svCtx) return;
-    const w = svCanvas.width;
-    const h = svCanvas.height;
-    const [hr, hg, hb] = hsvToRgb(hue, 1, 1);
-    svCtx.fillStyle = `rgb(${hr},${hg},${hb})`;
-    svCtx.fillRect(0, 0, w, h);
-
-    const whiteGrad = svCtx.createLinearGradient(0, 0, w, 0);
-    whiteGrad.addColorStop(0, "rgba(255,255,255,1)");
-    whiteGrad.addColorStop(1, "rgba(255,255,255,0)");
-    svCtx.fillStyle = whiteGrad;
-    svCtx.fillRect(0, 0, w, h);
-
-    const blackGrad = svCtx.createLinearGradient(0, 0, 0, h);
-    blackGrad.addColorStop(0, "rgba(0,0,0,0)");
-    blackGrad.addColorStop(1, "rgba(0,0,0,1)");
-    svCtx.fillStyle = blackGrad;
-    svCtx.fillRect(0, 0, w, h);
-  };
-
-  const renderRecent = () => {
-    recentRow.replaceChildren();
-    for (const hex of recentColors) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "cp-swatch cp-swatch--recent";
-      if (hex === currentHex) btn.classList.add("is-active");
-      btn.style.backgroundColor = hex;
-      btn.title = hex;
-      btn.setAttribute("aria-label", `最近顏色 ${hex}`);
-      btn.addEventListener("click", () => api.setColor(hex, false));
-      recentRow.appendChild(btn);
-    }
-  };
-
-  const syncUi = (silent = false) => {
-    const [r, g, b] = hsvToRgb(hue, sat, val);
-    currentHex = rgbToHex(r, g, b);
-    previewDot.style.backgroundColor = currentHex;
-    if (document.activeElement !== hexInput) {
-      hexInput.value = currentHex;
-    }
-    hueInput.value = String(Math.round(hue));
-    svKnob.style.left = `${(sat * 100).toFixed(2)}%`;
-    svKnob.style.top = `${((1 - val) * 100).toFixed(2)}%`;
-    svKnob.style.backgroundColor = currentHex;
-    for (const btn of swatchButtons) {
-      btn.classList.toggle("is-active", btn.dataset.hex === currentHex);
-    }
-    renderRecent();
-    if (!silent && typeof onChange === "function") {
-      onChange(currentHex);
-    }
-  };
-
-  const updateSvFromPointer = (clientX, clientY) => {
-    const rect = svWrap.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    sat = clamp((clientX - rect.left) / rect.width, 0, 1);
-    val = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
-    syncUi(false);
-  };
-
-  let draggingSv = false;
-  svWrap.addEventListener("pointerdown", (e) => {
-    draggingSv = true;
-    svWrap.setPointerCapture(e.pointerId);
-    updateSvFromPointer(e.clientX, e.clientY);
-  });
-  svWrap.addEventListener("pointermove", (e) => {
-    if (!draggingSv) return;
-    updateSvFromPointer(e.clientX, e.clientY);
-  });
-  const endSvDrag = (e) => {
-    if (!draggingSv) return;
-    draggingSv = false;
-    try {
-      svWrap.releasePointerCapture(e.pointerId);
-    } catch {
-      // 忽略
-    }
-  };
-  svWrap.addEventListener("pointerup", endSvDrag);
-  svWrap.addEventListener("pointercancel", endSvDrag);
-
-  hueInput.addEventListener("input", () => {
-    hue = Number(hueInput.value) || 0;
-    renderSvSquare();
-    syncUi(false);
-  });
-
-  hexInput.addEventListener("change", () => {
-    const raw = hexInput.value.trim();
-    const withHash = raw.startsWith("#") ? raw : `#${raw}`;
-    if (hexToRgb(withHash)) {
-      api.setColor(withHash, false);
-    } else {
-      hexInput.value = currentHex;
-    }
-  });
-
-  const api = {
-    setColor(hex, silent = true) {
-      const rgb = hexToRgb(hex);
-      if (!rgb) return currentHex;
-      const [h, s, v] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
-      if (s > 0.01) hue = h;
-      sat = s;
-      val = v;
-      renderSvSquare();
-      syncUi(silent);
-      return currentHex;
-    },
-    recordRecent(hex) {
-      const rgb = hexToRgb(hex);
-      if (!rgb) return;
-      const norm = rgbToHex(rgb[0], rgb[1], rgb[2]);
-      const idx = recentColors.indexOf(norm);
-      if (idx >= 0) recentColors.splice(idx, 1);
-      recentColors.unshift(norm);
-      if (recentColors.length > RECENT_LIMIT) recentColors.length = RECENT_LIMIT;
-      renderRecent();
-    },
-    getColor() {
-      return currentHex;
-    },
-  };
-
-  api.setColor(initialColor, true);
-  return api;
-}
-
-__exp["NATURAL_CAT_SWATCHES"] = NATURAL_CAT_SWATCHES;
-__exp["createColorPicker"] = createColorPicker;
-
-},
-"src/studio/icons.js": function (__exp, __req) {
-// 管什麼：工作室與彈窗共用之精簡線條 SVG 圖示工廠＋6 款眼型視覺小圖示（0 外部字型、0 裝飾 Emoji、符合 MV3 嚴格 CSP）。
-// 誰呼叫：studioApp.js、popup.js、webApp.js、colorPicker.js。
-// 關鍵數值：VIEWBOX 固定 20×20（眼型圖示為 32×16），筆畫寬度 1.65，圓頭圓角一致對齊圖示槽。
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-const ICON_PATHS = {
-  // 頂部三模式分頁圖示
-  style: [
-    ["path", { d: "M10 3.2l1.4 4.1 4.1 1.4-4.1 1.4L10 14.2l-1.4-4.1-4.1-1.4 4.1-1.4z" }],
-    ["path", { d: "M15.4 12.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" }],
-  ],
-  paint: [
-    ["path", { d: "M14.2 3.8l2 2-7.6 7.6c-.8.8-2 1.2-3.2 1.2l-.9.1.1-.9c0-1.2.4-2.4 1.2-3.2z" }],
-    ["path", { d: "M11.8 6.2l2 2" }],
-    ["path", { d: "M4 16.5h12" }],
-  ],
-  collection: [
-    ["path", { d: "M5 4.2h10a1.4 1.4 0 0 1 1.4 1.4v10.8L10 13.2l-6.4 3.2V5.6A1.4 1.4 0 0 1 5 4.2z" }],
-  ],
-
-  // 6 種畫筆
-  fur: [
-    ["path", { d: "M4 15.5c2.2-1 4.2-3 5.8-5.6 1.5-2.4 3.4-4.2 5.7-5.4-0.6 2.8-2 5.2-4 7.2-1.8 1.8-4.2 3.2-7.5 3.8z" }],
-    ["path", { d: "M7.5 16.5c1.6-0.3 3.2-1 4.5-2" }],
-    ["path", { d: "M12.5 5.2l2.3 2.3" }],
-  ],
-  airbrush: [
-    ["path", { d: "M11.5 8.5l4.5-4.5 1.5 1.5-4.5 4.5z" }],
-    ["path", { d: "M9 11l2.5-2.5" }],
-    ["circle", { cx: "6.5", cy: "13.5", r: "0.9", fill: "currentColor", stroke: "none" }],
-    ["circle", { cx: "4.5", cy: "15.5", r: "0.75", fill: "currentColor", stroke: "none" }],
-    ["circle", { cx: "8.2", cy: "16", r: "0.75", fill: "currentColor", stroke: "none" }],
-    ["circle", { cx: "4.5", cy: "12.2", r: "0.75", fill: "currentColor", stroke: "none" }],
-  ],
-  solid: [
-    ["path", { d: "M14.5 3.5l2 2-7.8 7.8-2.8.8.8-2.8z" }],
-    ["path", { d: "M4 16.5h12" }],
-  ],
-  tabby: [
-    ["path", { d: "M4 6.5c3-1.5 9-1.5 12 0" }],
-    ["path", { d: "M3.5 10.5c3.5-1.5 9.5-1.5 13 0" }],
-    ["path", { d: "M4.5 14.5c2.8-1.3 8.2-1.3 11 0" }],
-  ],
-  stamp: [
-    ["path", { d: "M8 10V6.5a2 2 0 1 1 4 0V10" }],
-    ["rect", { x: "4.5", y: "10", width: "11", height: "4", rx: "1.4" }],
-    ["path", { d: "M4 16.5h12" }],
-  ],
-  eraser: [
-    ["path", { d: "M7.2 15.5l-3.7-3.7a1.5 1.5 0 0 1 0-2.1l6.1-6.1a1.5 1.5 0 0 1 2.1 0l4.8 4.8a1.5 1.5 0 0 1 0 2.1l-5 5H7.2z" }],
-    ["path", { d: "M9.5 15.5h7" }],
-  ],
-
-  // 繪圖輔助工具
-  bucket: [
-    ["path", { d: "M4.5 10.5L10 5l5.5 5.5-5.5 5.5z" }],
-    ["path", { d: "M8 3.5l4.5 4.5" }],
-    ["path", { d: "M16 12.5c1.1 1.4 1.5 2.2 1.5 3a1.5 1.5 0 0 1-3 0c0-.8.4-1.6 1.5-3z" }],
-  ],
-  eyedropper: [
-    ["path", { d: "M13.5 3.5l3 3-2 2-3-3z" }],
-    ["path", { d: "M11.5 5.5l3 3-6.5 6.5-3.2.8.8-3.2z" }],
-  ],
-  mirror: [
-    ["path", { d: "M10 3v14", "stroke-dasharray": "2 2" }],
-    ["path", { d: "M7.5 6.5L3.5 13.5h4z" }],
-    ["path", { d: "M12.5 6.5l4 7h-4z" }],
-  ],
-  lock: [
-    ["rect", { x: "4.5", y: "9", width: "11", height: "8", rx: "2" }],
-    ["path", { d: "M7 9V6.8a3 3 0 0 1 6 0V9" }],
-  ],
-  guides: [
-    ["circle", { cx: "10", cy: "11.2", r: "5.2", "stroke-dasharray": "2.4 2" }],
-    ["path", { d: "M6.4 7.5L5.8 3.8l3.2 2.4" }],
-    ["path", { d: "M13.6 7.5l.6-3.7-3.2 2.4" }],
-  ],
-  undo: [
-    ["path", { d: "M7.5 6.5L4 10l3.5 3.5" }],
-    ["path", { d: "M4.5 10h7.2a4.3 4.3 0 1 1 0 8.6H9.5" }],
-  ],
-  redo: [
-    ["path", { d: "M12.5 6.5L16 10l-3.5 3.5" }],
-    ["path", { d: "M15.5 10H8.3a4.3 4.3 0 1 0 0 8.6h2.2" }],
-  ],
-  clear: [
-    ["path", { d: "M4.5 6h11" }],
-    ["path", { d: "M8 6V4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V6" }],
-    ["path", { d: "M6 6l.7 9.5a1.5 1.5 0 0 0 1.5 1.4h3.6a1.5 1.5 0 0 0 1.5-1.4L14 6" }],
-  ],
-
-  // 印章造型
-  heart: [
-    ["path", { d: "M10 16.2s-5.8-3.7-5.8-7.6A3.4 3.4 0 0 1 10 6.2a3.4 3.4 0 0 1 5.8 2.4c0 3.9-5.8 7.6-5.8 7.6z" }],
-  ],
-  star: [
-    ["path", { d: "M10 3.5l2 4.2 4.6.6-3.3 3.2.8 4.6L10 13.9l-4.1 2.2.8-4.6-3.3-3.2 4.6-.6z" }],
-  ],
-  paw: [
-    ["ellipse", { cx: "10", cy: "13", rx: "3.4", ry: "2.6" }],
-    ["circle", { cx: "6.2", cy: "8.8", r: "1.2" }],
-    ["circle", { cx: "8.8", cy: "7", r: "1.2" }],
-    ["circle", { cx: "11.2", cy: "7", r: "1.2" }],
-    ["circle", { cx: "13.8", cy: "8.8", r: "1.2" }],
-  ],
-  moon: [
-    ["path", { d: "M13.8 13.4A5.8 5.8 0 0 1 7.6 4.5a5.8 5.8 0 1 0 7.9 8.1c-.5.4-1.1.7-1.7.8z" }],
-  ],
-  fish: [
-    ["path", { d: "M3.5 10c2.2-3.2 6.8-3.2 9.8 0-3 3.2-7.6 3.2-9.8 0z" }],
-    ["path", { d: "M13.3 10l3.2-2.8v5.6z" }],
-  ],
-
-  // 玩具道具
-  box: [
-    ["path", { d: "M3.5 7.5L10 4.5l6.5 3v7.5L10 17.5l-6.5-2.5z" }],
-    ["path", { d: "M3.5 7.5L10 10.5l6.5-3" }],
-    ["path", { d: "M10 10.5v7" }],
-  ],
-  butterfly: [
-    ["path", { d: "M10 10C7.5 5 3.5 5.2 3.8 8.8c.2 2 2.4 2.4 4.2 1.8-1.6 1-2.8 3.2-1 4.4 1.6 1 3-1.4 3-3.2" }],
-    ["path", { d: "M10 10c2.5-5 6.5-4.8 6.2-1.2-.2 2-2.4 2.4-4.2 1.8 1.6 1 2.8 3.2 1 4.4-1.6 1-3-1.4-3-3.2" }],
-    ["path", { d: "M10 6.5v8" }],
-  ],
-  yarn: [
-    ["circle", { cx: "9.5", cy: "10", r: "5.8" }],
-    ["path", { d: "M5 8.5c2.5-1.5 6.5-1.5 9 0" }],
-    ["path", { d: "M6 12.8c2.4 1.2 5.4.8 7.8-.8" }],
-    ["path", { d: "M14.8 12.8c1.4.8 2.4 1.8 2.2 3.2" }],
-  ],
-  highfive: [
-    ["path", { d: "M6.5 14.5v-5a1.1 1.1 0 0 1 2.2 0v2" }],
-    ["path", { d: "M8.7 11.5V6.2a1.1 1.1 0 0 1 2.2 0v5.3" }],
-    ["path", { d: "M10.9 11.5V7a1.1 1.1 0 0 1 2.2 0v4.8" }],
-    ["path", { d: "M13.1 11.8V9.2a1.1 1.1 0 0 1 2.2 0v4.2c0 2.3-1.8 3.8-4.4 3.8c-2.5 0-4.4-1.3-4.4-2.7" }],
-    ["path", { d: "M3.8 5.2l1.6 1.2M16.2 5.2l-1.6 1.2" }],
-  ],
-
-  // 工作室與一般動作
-  palette: [
-    ["path", { d: "M10 3.5a6.5 6.5 0 1 0 0 13h1.2a1.8 1.8 0 0 0 0-3.6h-.5a1.5 1.5 0 0 1 0-3h3.2A2.6 2.6 0 0 0 16.5 7.3 6.5 6.5 0 0 0 10 3.5z" }],
-    ["circle", { cx: "7.2", cy: "8.2", r: "0.9", fill: "currentColor", stroke: "none" }],
-    ["circle", { cx: "10.2", cy: "6.8", r: "0.9", fill: "currentColor", stroke: "none" }],
-    ["circle", { cx: "6.6", cy: "11.6", r: "0.9", fill: "currentColor", stroke: "none" }],
-  ],
-  rotate: [
-    ["path", { d: "M15.8 8.2A6 6 0 0 0 5.3 6.5" }],
-    ["path", { d: "M16 4.8v3.6h-3.6" }],
-    ["path", { d: "M4.2 11.8a6 6 0 0 0 10.5 1.7" }],
-    ["path", { d: "M4 15.2v-3.6h3.6" }],
-  ],
-  download: [
-    ["path", { d: "M10 4v8.5" }],
-    ["path", { d: "M6.5 9.2L10 12.8l3.5-3.6" }],
-    ["path", { d: "M4 15.8h12" }],
-  ],
-  upload: [
-    ["path", { d: "M10 12.5V4" }],
-    ["path", { d: "M6.5 7.3L10 3.8l3.5 3.5" }],
-    ["path", { d: "M4 15.8h12" }],
-  ],
-  image: [
-    ["rect", { x: "3.5", y: "4.5", width: "13", height: "11", rx: "2" }],
-    ["circle", { cx: "7.5", cy: "8.3", r: "1.1" }],
-    ["path", { d: "M4.2 14l3.6-3.4 2.6 2.3 2.1-2 3.3 3.1" }],
-  ],
-  save: [
-    ["path", { d: "M5 3.8h8.5l2.7 2.7v9.7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1z" }],
-    ["path", { d: "M7 3.8v4.2h5.5V3.8" }],
-    ["rect", { x: "6.8", y: "11.5", width: "6.4", height: "5.7" }],
-  ],
-  chevron: [
-    ["path", { d: "M6 8l4 4 4-4" }],
-  ],
-  plus: [
-    ["path", { d: "M10 4.5v11" }],
-    ["path", { d: "M4.5 10h11" }],
-  ],
-  close: [
-    ["path", { d: "M6 6l8 8" }],
-    ["path", { d: "M14 6l-8 8" }],
-  ],
-  check: [
-    ["path", { d: "M4.5 10.5l3.6 3.6 7.4-7.8" }],
-  ],
-};
-
-function addSvgEl(svg, tag, attrs) {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    el.setAttribute(k, String(v));
-  }
-  svg.appendChild(el);
-  return el;
-}
-
-function createIcon(name, size = 16, className = "ico") {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 20 20");
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.65");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  if (className) svg.setAttribute("class", className);
-
-  const shapes = ICON_PATHS[name] || ICON_PATHS.solid;
-  for (const [tag, attrs] of shapes) {
-    addSvgEl(svg, tag, attrs);
-  }
-  return svg;
-}
-
-// 6 款眼型視覺化小圖示（雙眼比例直覺一目了然，用於工作室與 Popup 眼型鈕）
-function createEyeStyleIcon(faceStyle, width = 32, className = "eye-ico") {
-  const height = Math.round(width * 0.5);
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 32 16");
-  svg.setAttribute("width", String(width));
-  svg.setAttribute("height", String(height));
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("aria-hidden", "true");
-  if (className) svg.setAttribute("class", className);
-
-  const centers = [8.5, 23.5];
-
-  if (faceStyle === "ditto") {
-    for (const cx of centers) {
-      addSvgEl(svg, "circle", { cx, cy: 7.2, r: 2.3, fill: "currentColor" });
-    }
-    addSvgEl(svg, "path", {
-      d: "M12.2 11.4Q16 14 19.8 11.4",
-      stroke: "currentColor",
-      "stroke-width": 1.55,
-      "stroke-linecap": "round",
-    });
-    return svg;
-  }
-
-  if (faceStyle === "sleepy") {
-    for (const cx of centers) {
-      addSvgEl(svg, "path", {
-        d: `M${cx - 4.1} 7.2A4.1 4.4 0 0 0 ${cx + 4.1} 7.2Z`,
-        fill: "#F2A93B",
-        stroke: "currentColor",
-        "stroke-width": 0.9,
-      });
-      addSvgEl(svg, "ellipse", { cx, cy: 8.8, rx: 1.5, ry: 2.1, fill: "currentColor" });
-      addSvgEl(svg, "circle", { cx: cx - 1.2, cy: 8.3, r: 0.75, fill: "#FFFFFF" });
-      addSvgEl(svg, "path", {
-        d: `M${cx - 4.8} 6.9Q${cx} 7.9 ${cx + 4.8} 6.9`,
-        stroke: "currentColor",
-        "stroke-width": 1.85,
-        "stroke-linecap": "round",
-      });
-    }
-    return svg;
-  }
-
-  if (faceStyle === "crescent") {
-    for (const cx of centers) {
-      addSvgEl(svg, "path", {
-        d: `M${cx - 4.6} 10.6Q${cx} 3.2 ${cx + 4.6} 10.6Q${cx + 3.1} 11.2 ${cx + 2.4} 10.3Q${cx} 6.4 ${cx - 2.4} 10.3Q${cx - 3.1} 11.2 ${cx - 4.6} 10.6Z`,
-        fill: "currentColor",
-      });
-    }
-    return svg;
-  }
-
-  if (faceStyle === "sparkle") {
-    for (const cx of centers) {
-      addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.3, ry: 4.8, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
-      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 2.5, ry: 3.0, fill: "currentColor" });
-      addSvgEl(svg, "path", {
-        d: `M${cx - 1.2} 4.2L${cx - 0.7} 5.9L${cx + 1.0} 6.4L${cx - 0.7} 6.9L${cx - 1.2} 8.6L${cx - 1.7} 6.9L${cx - 3.4} 6.4L${cx - 1.7} 5.9Z`,
-        fill: "#FFFFFF",
-      });
-      addSvgEl(svg, "circle", { cx: cx + 1.5, cy: 10.1, r: 0.75, fill: "#FFFFFF" });
-    }
-    return svg;
-  }
-
-  if (faceStyle === "cool") {
-    for (const [cx, dir] of [[8.5, -1], [23.5, 1]]) {
-      const tipX = cx + dir * 5.4;
-      const inX = cx - dir * 3.8;
-      addSvgEl(svg, "path", {
-        d: `M${inX} 9.2Q${cx} 3.6 ${cx + dir * 4.4} 6.6Q${cx} 12.2 ${inX} 9.2Z`,
-        fill: "#F2A93B",
-      });
-      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.25, ry: 2.8, fill: "currentColor" });
-      addSvgEl(svg, "circle", { cx: cx - dir * 0.9, cy: 6.8, r: 0.85, fill: "#FFFFFF" });
-      addSvgEl(svg, "path", {
-        d: `M${inX} 9.1Q${cx} 3.4 ${cx + dir * 4.3} 6.5L${tipX} 5.1`,
-        stroke: "currentColor",
-        "stroke-width": 1.75,
-        "stroke-linecap": "round",
-      });
-    }
-    return svg;
-  }
-
-  // 預設 classic star 亮眼
-  for (const cx of centers) {
-    addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.1, ry: 4.7, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
-    addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.85, ry: 2.75, fill: "currentColor" });
-    addSvgEl(svg, "circle", { cx: cx - 1.15, cy: 6.1, r: 1.3, fill: "#FFFFFF" });
-    addSvgEl(svg, "circle", { cx: cx + 1.1, cy: 9.8, r: 0.6, fill: "#FFFFFF" });
-  }
-  return svg;
-}
-
-__exp["createIcon"] = createIcon;
-__exp["createEyeStyleIcon"] = createEyeStyleIcon;
-
-},
-"src/studio/paintCanvasView.js": function (__exp, __req) {
-// 管什麼：工作室 512×512「奶油繪圖紙圓滾滾萌貓塗色本」2D 四視圖畫布元件（滑順連筆、暖褐插畫線稿、即時筆刷圓環與對稱軸導線）。
-// 誰呼叫：studioApp.js。
-// 關鍵數值：DISPLAY_SIZE（512）、底層 PAINT_SIZE（256）、奶油紙底色 #FBF8F1、暖褐插畫線稿 #7A7268。
-
-const { PAINT_SIZE, drawTemplateOverlay } = __req("src/core/paintSystem.js");
-
-const DISPLAY_SIZE = 512;
-const LIVE_SYNC_INTERVAL_MS = 40;
-const PAPER_BG = "#FBF8F1";
-
-const REGION_LABELS_ZH = {
-  outside: "畫紙外圍",
-  head: "頭部",
-  earL: "左耳",
-  earR: "右耳",
-  body: "身體",
-  tail: "尾巴",
-  frontLegs: "前爪",
-  backLegs: "後爪",
-};
-
-// 在奶油紙上疊繪極輕柔的雙層暖褐插畫定位線（深毛／淺毛上皆能清楚柔和看見眼位、小鼻與微笑 w）
-function drawColoringBookFaceGuides(ctx, viewId, displaySize) {
-  const k = displaySize / PAINT_SIZE;
-  const strokePass = (strokeColor, lineW, fillColor) => {
-    ctx.save();
-    ctx.strokeStyle = strokeColor;
-    ctx.fillStyle = fillColor;
-    ctx.lineWidth = lineW;
-    ctx.lineCap = "round";
-
-    if (viewId === "front") {
-      ctx.setLineDash([4, 3.5]);
-      ctx.beginPath();
-      ctx.ellipse(104 * k, 90 * k, 9.2 * k, 11.2 * k, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(152 * k, 90 * k, 9.2 * k, 11.2 * k, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(124.6 * k, 100.5 * k);
-      ctx.lineTo(131.4 * k, 100.5 * k);
-      ctx.quadraticCurveTo(128 * k, 105.0 * k, 124.6 * k, 100.5 * k);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(120.5 * k, 108.5 * k);
-      ctx.quadraticCurveTo(124.2 * k, 112.5 * k, 128 * k, 108.5 * k);
-      ctx.quadraticCurveTo(131.8 * k, 112.5 * k, 135.5 * k, 108.5 * k);
-      ctx.stroke();
-
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(87 * k, 56 * k);
-      ctx.quadraticCurveTo(85 * k, 37 * k, 99 * k, 50 * k);
-      ctx.moveTo(169 * k, 56 * k);
-      ctx.quadraticCurveTo(171 * k, 37 * k, 157 * k, 50 * k);
-      ctx.stroke();
-    } else if (viewId === "left" || viewId === "right") {
-      const flip = (x) => (viewId === "left" ? PAINT_SIZE - 1 - x : x);
-      ctx.setLineDash([4, 3.5]);
-      ctx.beginPath();
-      ctx.ellipse(flip(188) * k, 90 * k, 8.2 * k, 10.6 * k, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(flip(209) * k, 100 * k, 2.3 * k, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  };
-
-  strokePass("rgba(255, 252, 245, 0.32)", 2.2, "rgba(255, 252, 245, 0.25)");
-  strokePass("rgba(82, 74, 68, 0.42)", 1.25, "rgba(82, 74, 68, 0.34)");
-}
-
-function createPaintCanvasView(canvas, {
-  paintDoc,
-  getToolState,
-  onStrokeLive = null,
-  onStrokeCommit = null,
-  onColorPicked = null,
-  onHoverRegion = null,
-  onBeforeDraw = null,
-} = {}) {
-  canvas.width = DISPLAY_SIZE;
-  canvas.height = DISPLAY_SIZE;
-  const ctx = canvas.getContext("2d");
-
-  let activeView = "front";
-  let drawing = false;
-  let lastDocPt = null;
-  let hoverPt = null;
-  let lastLiveSyncAt = 0;
-
-  const toDocCoords = (clientX, clientY) => {
-    const rect = canvas.getBoundingClientRect();
-    const nx = (clientX - rect.left) / (rect.width || 1);
-    const ny = (clientY - rect.top) / (rect.height || 1);
-    return {
-      x: Math.max(0, Math.min(PAINT_SIZE - 1, nx * PAINT_SIZE)),
-      y: Math.max(0, Math.min(PAINT_SIZE - 1, ny * PAINT_SIZE)),
-    };
-  };
-
-  const render = () => {
-    if (!ctx) return;
-    const st = getToolState();
-    ctx.clearRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
-
-    // 1. 溫潤奶油繪圖紙底色 #FBF8F1（徹底告別刺眼棋盤格，搭配極輕柔邊緣紙暈）
-    ctx.fillStyle = PAPER_BG;
-    ctx.fillRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
-
-    const paperGlow = ctx.createRadialGradient(
-      DISPLAY_SIZE * 0.5,
-      DISPLAY_SIZE * 0.46,
-      DISPLAY_SIZE * 0.14,
-      DISPLAY_SIZE * 0.5,
-      DISPLAY_SIZE * 0.5,
-      DISPLAY_SIZE * 0.68,
-    );
-    paperGlow.addColorStop(0, "rgba(255, 254, 250, 0.7)");
-    paperGlow.addColorStop(1, "rgba(236, 228, 212, 0.24)");
-    ctx.fillStyle = paperGlow;
-    ctx.fillRect(0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
-
-    // 2. 繪製目前 2D 視圖的實際像素層（帶柔和紙面浮影讓奶油白貓也清晰立體）
-    const editCanvas = paintDoc.getViewCanvas(activeView, "edit");
-    if (editCanvas) {
-      ctx.save();
-      ctx.shadowColor = "rgba(122, 114, 104, 0.14)";
-      ctx.shadowBlur = 12;
-      ctx.shadowOffsetY = 4;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(editCanvas, 0, 0, DISPLAY_SIZE, DISPLAY_SIZE);
-      ctx.restore();
-    }
-
-    // 3. 暖褐插畫塗色本線稿與五官定位虛線
-    if (st.showGuides) {
-      drawTemplateOverlay(ctx, activeView, DISPLAY_SIZE, {
-        showRegions: true,
-        strokeColor: "rgba(122, 114, 104, 0.56)",
-      });
-      drawColoringBookFaceGuides(ctx, activeView, DISPLAY_SIZE);
-    }
-
-    // 4. 開啟左右對稱鏡像時顯示溫柔中軸虛線
-    if (st.mirror && (activeView === "front" || activeView === "back")) {
-      ctx.save();
-      ctx.strokeStyle = "rgba(43, 92, 230, 0.36)";
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath();
-      ctx.moveTo(DISPLAY_SIZE * 0.5, 16);
-      ctx.lineTo(DISPLAY_SIZE * 0.5, DISPLAY_SIZE - 16);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 5. 滑鼠即時筆刷虛線圓環（黑白雙描邊，深毛白毛上皆清楚可見）
-    if (hoverPt) {
-      const scale = DISPLAY_SIZE / PAINT_SIZE;
-      const hx = hoverPt.x * scale;
-      const hy = hoverPt.y * scale;
-      if (st.tool === "brush") {
-        const radius = Math.max(3, st.size * 0.5 * scale);
-        const drawRing = (cx, cy, alpha = 1) => {
-          ctx.save();
-          ctx.globalAlpha = alpha;
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = "rgba(62, 56, 52, 0.82)";
-          ctx.lineWidth = 1.2;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        };
-        drawRing(hx, hy, 1);
-        if (st.mirror) {
-          drawRing(DISPLAY_SIZE - hx, hy, 0.42);
-        }
-      } else {
-        ctx.save();
-        ctx.strokeStyle = "rgba(62, 56, 52, 0.85)";
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(hx - 8, hy);
-        ctx.lineTo(hx + 8, hy);
-        ctx.moveTo(hx, hy - 8);
-        ctx.lineTo(hx, hy + 8);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-  };
-
-  const emitHoverRegion = (pt) => {
-    if (!onHoverRegion) return;
-    if (!pt) {
-      onHoverRegion(null);
-      return;
-    }
-    const sample = paintDoc.pickColor(activeView, pt.x, pt.y);
-    onHoverRegion({
-      region: sample.region,
-      label: REGION_LABELS_ZH[sample.region] || "畫紙外圍",
-      inside: sample.inside,
-      hex: sample.hex,
-    });
-  };
-
-  const syncLiveThrottled = () => {
-    const now = performance.now();
-    if (now - lastLiveSyncAt < LIVE_SYNC_INTERVAL_MS) return;
-    lastLiveSyncAt = now;
-    paintDoc.syncLivePreview(activeView);
-    if (onStrokeLive) onStrokeLive(activeView);
-  };
-
-  canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    if (onBeforeDraw) onBeforeDraw();
-    const pt = toDocCoords(e.clientX, e.clientY);
-    hoverPt = pt;
-    const st = getToolState();
-
-    if (st.tool === "eyedropper") {
-      const sample = paintDoc.pickColor(activeView, pt.x, pt.y);
-      if (sample.inside && onColorPicked) {
-        onColorPicked(sample.hex);
-      }
-      render();
-      return;
-    }
-
-    if (st.tool === "bucket") {
-      const filled = paintDoc.bucketFill(activeView, pt.x, pt.y, st.color, {
-        mode: st.bucketMode,
-        opacity: st.opacity,
-        mirror: st.mirror,
-        tolerance: 28,
-      });
-      if (filled) {
-        render();
-        if (onStrokeCommit) onStrokeCommit(activeView, st.color);
-      }
-      return;
-    }
-
-    drawing = true;
-    lastDocPt = pt;
-    canvas.setPointerCapture(e.pointerId);
-    paintDoc.beginStroke(activeView);
-    paintDoc.paintStroke(activeView, [pt], {
-      brush: st.brush,
-      stampId: st.stampId,
-      color: st.color,
-      size: st.size,
-      opacity: st.opacity,
-      mirror: st.mirror,
-      lockSilhouette: st.lockSilhouette,
-    });
-    paintDoc.syncLivePreview(activeView);
-    lastLiveSyncAt = performance.now();
-    render();
-    if (onStrokeLive) onStrokeLive(activeView);
-  });
-
-  canvas.addEventListener("pointermove", (e) => {
-    const pt = toDocCoords(e.clientX, e.clientY);
-    hoverPt = pt;
-    emitHoverRegion(pt);
-
-    if (!drawing) {
-      render();
-      return;
-    }
-
-    const st = getToolState();
-    if (st.brush === "stamp") {
-      const dist = lastDocPt ? Math.hypot(pt.x - lastDocPt.x, pt.y - lastDocPt.y) : 999;
-      if (dist < Math.max(10, st.size * 0.85)) {
-        render();
-        return;
-      }
-      paintDoc.paintStroke(activeView, [pt], {
-        brush: "stamp",
-        stampId: st.stampId,
-        color: st.color,
-        size: st.size,
-        opacity: st.opacity,
-        mirror: st.mirror,
-        lockSilhouette: st.lockSilhouette,
-      });
-      lastDocPt = pt;
-    } else {
-      const prev = lastDocPt || pt;
-      paintDoc.paintStroke(activeView, [prev, pt], {
-        brush: st.brush,
-        color: st.color,
-        size: st.size,
-        opacity: st.opacity,
-        mirror: st.mirror,
-        lockSilhouette: st.lockSilhouette,
-      });
-      lastDocPt = pt;
-    }
-
-    render();
-    syncLiveThrottled();
-  });
-
-  const finishStroke = (e) => {
-    if (!drawing) return;
-    drawing = false;
-    lastDocPt = null;
-    try {
-      canvas.releasePointerCapture(e.pointerId);
-    } catch {
-      // 忽略
-    }
-    paintDoc.commitStroke(activeView);
-    render();
-    const st = getToolState();
-    if (onStrokeCommit) onStrokeCommit(activeView, st.brush === "eraser" ? null : st.color);
-  };
-
-  canvas.addEventListener("pointerup", finishStroke);
-  canvas.addEventListener("pointercancel", finishStroke);
-  canvas.addEventListener("pointerleave", () => {
-    if (!drawing) {
-      hoverPt = null;
-      emitHoverRegion(null);
-      render();
-    }
-  });
-
-  return {
-    setView(viewId) {
-      activeView = viewId;
-      render();
-    },
-    getView() {
-      return activeView;
-    },
-    render,
-  };
-}
-
-__exp["REGION_LABELS_ZH"] = REGION_LABELS_ZH;
-__exp["createPaintCanvasView"] = createPaintCanvasView;
 
 },
 "src/studio/previewStage360.js": function (__exp, __req) {

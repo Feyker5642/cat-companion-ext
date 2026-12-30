@@ -62,14 +62,20 @@ import {
 import {
   CLAW_OUT_SEC,
   CLAW_WARN_SEC,
+  computeMeshMetrics,
   computePadMetrics,
   createPawPhysicsState,
   getPawPalette,
+  isPointOnPawSilhouette,
   pointerDownPaw,
   pointerMovePaw,
   pointerUpPaw,
+  resolvePawColorSpec,
   stepPawPhysics,
+  triggerSpreadyToes,
 } from "../src/core/pawPad.js";
+import { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BEAN_ORDER, PAW_BOUNDS, PAW_FUR_LAYER_URI, PAW_FUR_OVERHANG } from "../src/core/pawAssets.js";
+import { MESH_DIV, sampleWarpedPoint } from "../src/core/pawMeshWarp.js";
 import { createPawAudioEngine } from "../src/core/pawAudio.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -846,6 +852,8 @@ test("活貓肉掌同步狀態機與全面去冗字檢核（0 囉嗦罐頭句、
     path.join(srcRoot, "core", "rig.js"),
     path.join(srcRoot, "core", "companionRuntime.js"),
     path.join(srcRoot, "core", "pawPad.js"),
+    path.join(srcRoot, "core", "pawRecolor.js"),
+    path.join(srcRoot, "core", "pawMeshWarp.js"),
     path.join(srcRoot, "extension", "popup.html"),
     path.join(srcRoot, "web", "index.html"),
   ];
@@ -855,6 +863,77 @@ test("活貓肉掌同步狀態機與全面去冗字檢核（0 囉嗦罐頭句、
       assert.equal(content.includes(bad), false, `${path.basename(fp)} 不應殘留冗字：${bad}`);
     }
   }
+});
+
+console.log("\n=== [8] v1.4.0 照片級去背三層素材、8 花色＋自訂塗裝換色規格與 14×14 彈性網格物理 ===");
+
+test("照片級去背三層離線素材包完整性：512×512 furLayer + 5 獨立肉球 beanLayers + furOverhang 皆為離線 WebP Data URI", () => {
+  assert.equal(PAW_ASSET_SIZE, 512);
+  assert.ok(PAW_FUR_LAYER_URI.startsWith("data:image/webp;base64,"));
+  assert.ok(PAW_FUR_OVERHANG.dataUri.startsWith("data:image/webp;base64,"));
+  assert.deepEqual(PAW_BEAN_ORDER, ["main", "toe0", "toe1", "toe2", "toe3"]);
+  assert.ok(PAW_BOUNDS.minX > 40 && PAW_BOUNDS.maxX < 475, "去背貓掌應精準置中於 512 畫布");
+
+  for (const id of PAW_BEAN_ORDER) {
+    const b = PAW_BEAN_LAYERS[id];
+    assert.ok(b && b.dataUri.startsWith("data:image/webp;base64,"), `${id} 須具離線 WebP Data URI`);
+    assert.ok(b.w > 20 && b.h > 20 && b.rx > 15 && b.ry > 15, `${id} 幾何包圍框合理`);
+    if (id !== "main") {
+      assert.ok(Number.isFinite(b.tipX) && Number.isFinite(b.tipY) && Number.isFinite(b.clawAngle), `${id} 須含毛縫探爪基準點`);
+    }
+  }
+
+  // 全部 8 花色與自訂 2D 塗裝皆具獨立快取鍵與真實肉球配色
+  const keys = new Set();
+  for (const coatId of COAT_IDS) {
+    const spec = resolvePawColorSpec({ coat: coatId, paintEnabled: false });
+    keys.add(spec.key);
+    assert.equal(spec.toes.length, 4);
+    assert.ok(spec.main);
+  }
+  assert.equal(keys.size, 8, "8 款花色皆應具唯一換色快取鍵");
+
+  const calSpec = resolvePawColorSpec({ coat: "calico" });
+  assert.ok(calSpec.mainBlotch && calSpec.toes[0] !== calSpec.toes[1], "三花貓須為粉黑混色花豆＋大掌墊有機色素斑");
+  const tuxSpec = resolvePawColorSpec({ coat: "tuxedo" });
+  assert.ok(tuxSpec.mainBlotch && tuxSpec.toes[0] !== tuxSpec.toes[1], "賓士貓須為粉黑混色花豆＋大掌墊有機色素斑");
+
+  // 透明去背點擊區判定：掌心在實體範圍內、四角純透明空氣在範圍外（供點擊空白自動收起）
+  assert.equal(isPointOnPawSilhouette(160, 185), true, "掌心須判定於實體貓掌內");
+  assert.equal(isPointOnPawSilhouette(10, 10), false, "左上透明空氣須判定在實體貓掌外");
+  assert.equal(isPointOnPawSilhouette(310, 12), false, "右上透明空氣須判定在實體貓掌外");
+});
+
+test("14×14 彈性彈簧網格像素變形：壓陷鼓脹、拖曳揉捏剪切、肉球開花外撐與鬆手果凍回彈", () => {
+  const st = createPawPhysicsState();
+  const restMetrics = computeMeshMetrics(st.mesh);
+  assert.equal(MESH_DIV, 14);
+  assert.equal(restMetrics.vertexCount, 225, "14×14 網格須為 15×15 = 225 頂點");
+  assert.equal(restMetrics.triangleCount, 392);
+
+  // 1) 按壓大掌墊並向右拖曳揉捏
+  pointerDownPaw(st, st.palm.cx, st.palm.cy);
+  for (let i = 0; i < 16; i += 1) {
+    if (i >= 4 && i < 12) pointerMovePaw(st, st.palm.cx + (i - 3) * 3.0, st.palm.cy - (i - 3) * 1.4, 0.016);
+    stepPawPhysics(st, 0.016);
+  }
+  const squishMetrics = computeMeshMetrics(st.mesh);
+  assert.ok(squishMetrics.maxDisp > 12, `按壓＋揉捏應產生顯著像素位移 (>12px)，實得 ${squishMetrics.maxDisp.toFixed(2)}`);
+  assert.ok(squishMetrics.kneadShear > 3, `揉捏剪切應 > 3，實得 ${squishMetrics.kneadShear.toFixed(2)}`);
+
+  // 2) 鬆手產生果凍反彈動能，並能雙線性查詢任意探爪點變形後座標
+  const warpedTip = sampleWarpedPoint(st.mesh, PAW_BEAN_LAYERS.toe1.tipX, PAW_BEAN_LAYERS.toe1.tipY);
+  assert.ok(Number.isFinite(warpedTip.x) && Number.isFinite(warpedTip.y));
+  pointerUpPaw(st);
+  stepPawPhysics(st, 0.016);
+  assert.ok(computeMeshMetrics(st.mesh).maxVel > 20, "鬆手瞬間網格須具欠阻尼果凍回彈速度");
+
+  // 3) 肉球開花應使外左右兩趾像素跨距顯著外撐 (> 1.07x)
+  const stBloom = createPawPhysicsState();
+  triggerSpreadyToes(stBloom, 2.0);
+  for (let i = 0; i < 24; i += 1) stepPawPhysics(stBloom, 0.016);
+  const bloomMetrics = computeMeshMetrics(stBloom.mesh);
+  assert.ok(bloomMetrics.toeSpanRatio > 1.07, `肉球開花兩外趾跨距應外撐 (>1.07x)，實得 ${bloomMetrics.toeSpanRatio.toFixed(3)}x`);
 });
 
 console.log(`\n結果：${passed} 通過，${failed} 失敗\n`);

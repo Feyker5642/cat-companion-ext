@@ -8,7 +8,7 @@ import {
   clampCompanionScale,
   extractHostname,
   normalizeContextMenuMode,
-} from "../core/companionRuntime.js";
+} from "../core/runtimeConfig.js";
 
 export const STORAGE_KEY = "cat_companion_state_v1";
 export const COMMAND_KEY = "cat_companion_cmd_v1";
