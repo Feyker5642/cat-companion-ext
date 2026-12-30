@@ -1,6 +1,6 @@
-// 管什麼：照片級貓肉掌 8 花色＋自訂 2D 塗裝立體換色引擎（雙段高光保護曲線、順毛流斑紋與真花豆色素斑、毛壓肉球 furOverhang 回貼與離屏 Canvas LRU 快取）。
-// 誰呼叫：pawPad.js（肉掌舞台與貼玻璃擊掌渲染）與 tools/capture_qa_v14.mjs（8 花色深淺底對照）。
-// 關鍵數值：離屏畫布固定 512×512；快取上限 14 張（切花色 0ms）；黑貓與賓士毛尖保留高頻毛絲光澤絕不死黑。
+// 管什麼：照片級貓肉掌雙套素材（閉掌 Rest ＋ 手指張開張力 Spready Toes）8 花色＋自訂 2D 塗裝立體換色引擎（雙段高光保護曲線、順毛流斑紋與真花豆色素斑、張開趾間同色系粉蹼張力、毛壓肉球 furOverhang 回貼、每像素肉球遮罩／毛縫 AO 索引表與離屏 Canvas LRU 快取）。
+// 誰呼叫：pawPad.js（肉掌舞台與貼玻璃擊掌渲染）、pawMeshWarp.js（逐像素 3D 凹陷法線重打光與雙圖光學變形）與 QA 腳本。
+// 關鍵數值：離屏畫布固定 512×512；快取上限 24 張（雙圖切花色 0ms）；黑貓與賓士毛尖保留高頻毛絲光澤絕不死黑。
 
 import { resolveCoat } from "./coats.js";
 import {
@@ -9,6 +9,7 @@ import {
   PAW_BEAN_ORDER,
   PAW_FUR_LAYER_URI,
   PAW_FUR_OVERHANG,
+  PAW_SPREADY_ASSETS,
 } from "./pawAssets.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -38,7 +39,7 @@ function lumRgb([r, g, b]) {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 }
 
-// --- 5 款照片級肉球 3 段立體光影色階（保留原始水蜜桃微顆粒＋暗色肉球天鵝絨高光） ---
+// --- 6 款照片級肉球 3 段立體光影色階＋3D 凹陷法線重打光光學參數（深暖陰影／微血管泛白／壓緣暖紅充血／絲絨高光／張指粉蹼膚色） ---
 
 const BEAN_RAMPS = {
   sakura: {
@@ -47,6 +48,12 @@ const BEAN_RAMPS = {
     lit: [255, 206, 214],
     spec: [255, 246, 248],
     specGain: 0.42,
+    webbing: [228, 134, 152],
+    indentShadow: [112, 34, 56],
+    blanchCol: [246, 224, 224],
+    flushCol: [226, 78, 106],
+    velvetSpec: [255, 244, 246],
+    isDarkBean: false,
     flushRgba: "rgba(255, 86, 120, 0.28)",
     dimpleRgba: "rgba(138, 36, 62, 0.28)",
   },
@@ -56,6 +63,12 @@ const BEAN_RAMPS = {
     lit: [255, 210, 210],
     spec: [255, 247, 244],
     specGain: 0.42,
+    webbing: [232, 140, 148],
+    indentShadow: [120, 40, 50],
+    blanchCol: [248, 228, 220],
+    flushCol: [232, 86, 98],
+    velvetSpec: [255, 246, 242],
+    isDarkBean: false,
     flushRgba: "rgba(255, 96, 114, 0.28)",
     dimpleRgba: "rgba(142, 42, 54, 0.26)",
   },
@@ -65,6 +78,12 @@ const BEAN_RAMPS = {
     lit: [214, 170, 186],
     spec: [246, 224, 234],
     specGain: 0.46,
+    webbing: [166, 112, 132],
+    indentShadow: [52, 24, 40],
+    blanchCol: [216, 194, 202],
+    flushCol: [188, 84, 118],
+    velvetSpec: [246, 226, 236],
+    isDarkBean: false,
     flushRgba: "rgba(232, 106, 142, 0.26)",
     dimpleRgba: "rgba(68, 30, 48, 0.30)",
   },
@@ -74,6 +93,12 @@ const BEAN_RAMPS = {
     lit: [222, 164, 176],
     spec: [250, 230, 235],
     specGain: 0.44,
+    webbing: [176, 108, 124],
+    indentShadow: [58, 22, 36],
+    blanchCol: [224, 194, 198],
+    flushCol: [198, 76, 102],
+    velvetSpec: [250, 230, 236],
+    isDarkBean: false,
     flushRgba: "rgba(236, 102, 128, 0.26)",
     dimpleRgba: "rgba(74, 28, 42, 0.30)",
   },
@@ -83,6 +108,12 @@ const BEAN_RAMPS = {
     lit: [116, 90, 122],
     spec: [206, 182, 216],
     specGain: 0.52,
+    webbing: [96, 66, 86],
+    indentShadow: [10, 5, 16],
+    blanchCol: [134, 114, 140],
+    flushCol: [128, 66, 104],
+    velvetSpec: [218, 198, 228],
+    isDarkBean: true,
     flushRgba: "rgba(196, 110, 172, 0.28)",
     dimpleRgba: "rgba(12, 6, 18, 0.38)",
   },
@@ -92,6 +123,12 @@ const BEAN_RAMPS = {
     lit: [126, 94, 84],
     spec: [214, 192, 182],
     specGain: 0.50,
+    webbing: [108, 72, 64],
+    indentShadow: [14, 7, 5],
+    blanchCol: [148, 124, 114],
+    flushCol: [144, 74, 58],
+    velvetSpec: [224, 204, 196],
+    isDarkBean: true,
     flushRgba: "rgba(202, 116, 98, 0.26)",
     dimpleRgba: "rgba(16, 8, 6, 0.38)",
   },
@@ -431,12 +468,12 @@ export function getBeanFeedbackStyle(beanKey = "sakura") {
   return BEAN_RAMPS[beanKey] || BEAN_RAMPS.sakura;
 }
 
-// --- 離線 Data URI 解碼與高頻毛絲預抽取（瀏覽器端執行一次並永久快取） ---
+// --- 離線 Data URI 解碼與高頻毛絲／肉球像素遮罩預抽取（瀏覽器端執行一次並永久快取） ---
 
 let decodedAssets = null;
 let loadingPromise = null;
 const recolorCache = new Map();
-const MAX_CACHE = 14;
+const MAX_CACHE = 24;
 
 function loadImageFromUri(uri) {
   return new Promise((resolve, reject) => {
@@ -457,6 +494,158 @@ function imageToPixelData(img, w, h) {
   return ctx.getImageData(0, 0, w, h);
 }
 
+// 依單套素材（閉掌或張開）預算每像素肉球 ID（1..5）、精確豆面遮罩 beanAlpha 與緊鄰毛縫環境遮蔽 rimAo
+function buildBeanRelightMaps(S, beans) {
+  const nPix = S * S;
+  const beanIdMap = new Uint8Array(nPix);
+  const beanAlphaMap = new Uint8Array(nPix);
+  const beanRimAoMap = new Uint8Array(nPix);
+
+  // 1) 填入 5 顆肉球的精準像素遮罩（id: 1=main, 2=toe0, 3=toe1, 4=toe2, 5=toe3）
+  PAW_BEAN_ORDER.forEach((id, bIdx) => {
+    const code = bIdx + 1;
+    const { meta, imgData } = beans[id];
+    const px = imgData.data;
+    for (let ly = 0; ly < meta.h; ly += 1) {
+      const gy = meta.y + ly;
+      const gRow = gy * S;
+      const lRow = ly * meta.w;
+      for (let lx = 0; lx < meta.w; lx += 1) {
+        const a = px[(lRow + lx) * 4 + 3];
+        if (a < 4) continue;
+        const gIdx = gRow + meta.x + lx;
+        if (a > beanAlphaMap[gIdx]) {
+          beanAlphaMap[gIdx] = a;
+          beanIdMap[gIdx] = code;
+        }
+      }
+    }
+  });
+
+  // 2) 建立每顆肉球緊鄰 0..6px 貼毛細縫 AO 帶（讓受壓肉球邊緣陷進毛窩裡更立體！）
+  const rimOwner = new Uint8Array(beanIdMap);
+  const rimR = 6;
+  PAW_BEAN_ORDER.forEach((id, bIdx) => {
+    const code = bIdx + 1;
+    const { meta } = beans[id];
+    const y0 = Math.max(0, meta.y - rimR);
+    const y1 = Math.min(S - 1, meta.y + meta.h + rimR);
+    const x0 = Math.max(0, meta.x - rimR);
+    const x1 = Math.min(S - 1, meta.x + meta.w + rimR);
+
+    for (let y = y0; y <= y1; y += 1) {
+      const row = y * S;
+      for (let x = x0; x <= x1; x += 1) {
+        const idx = row + x;
+        const a = beanAlphaMap[idx];
+        // 肉球外緣半透明交界帶（直接得最強毛縫權重）
+        if (beanIdMap[idx] === code && a > 6 && a < 238) {
+          const edgeStrength = Math.round(Math.sin((a / 255) * Math.PI) * 255);
+          if (edgeStrength > beanRimAoMap[idx]) {
+            beanRimAoMap[idx] = edgeStrength;
+            rimOwner[idx] = code;
+          }
+          continue;
+        }
+        if (a >= 16) continue;
+        // 在肉球外緊鄰 6px 內找最近肉球像素距離
+        let minD2 = 999;
+        const ky0 = Math.max(0, y - rimR);
+        const ky1 = Math.min(S - 1, y + rimR);
+        const kx0 = Math.max(0, x - rimR);
+        const kx1 = Math.min(S - 1, x + rimR);
+        for (let ky = ky0; ky <= ky1; ky += 2) {
+          const kRow = ky * S;
+          const dy = ky - y;
+          const dy2 = dy * dy;
+          for (let kx = kx0; kx <= kx1; kx += 2) {
+            if (beanIdMap[kRow + kx] !== code || beanAlphaMap[kRow + kx] < 96) continue;
+            const dx = kx - x;
+            const d2 = dx * dx + dy2;
+            if (d2 < minD2) minD2 = d2;
+          }
+        }
+        if (minD2 <= rimR * rimR) {
+          const d = Math.sqrt(minD2);
+          const w = clamp(1 - d / rimR, 0, 1);
+          const aoVal = Math.round(w * w * 220);
+          if (aoVal > beanRimAoMap[idx]) {
+            beanRimAoMap[idx] = aoVal;
+            rimOwner[idx] = code;
+          }
+        }
+      }
+    }
+  });
+
+  return { beanIdMap, beanAlphaMap, beanRimAoMap, rimOwner };
+}
+
+async function decodeVariantBundle({ furUri, overhangMeta, beansMeta, webbingMeta = null, isSpready = false }, S) {
+  const jobs = [
+    loadImageFromUri(furUri),
+    loadImageFromUri(overhangMeta.dataUri),
+    ...PAW_BEAN_ORDER.map((id) => loadImageFromUri(beansMeta[id].dataUri)),
+  ];
+  if (webbingMeta?.dataUri) jobs.push(loadImageFromUri(webbingMeta.dataUri));
+
+  const imgs = await Promise.all(jobs);
+  const furImg = imgs[0];
+  const overhangImg = imgs[1];
+  const beanImgs = imgs.slice(2, 2 + PAW_BEAN_ORDER.length);
+  const webbingImg = webbingMeta?.dataUri ? imgs[2 + PAW_BEAN_ORDER.length] : null;
+
+  const furImageData = imageToPixelData(furImg, S, S);
+  const furPx = furImageData.data;
+  const nPix = S * S;
+  const furLum = new Float32Array(nPix);
+  for (let i = 0; i < nPix; i += 1) {
+    const o = i * 4;
+    furLum[i] = (0.299 * furPx[o] + 0.587 * furPx[o + 1] + 0.114 * furPx[o + 2]) / 255;
+  }
+
+  // 預算 3×3 高頻毛絲浮雕細節（furLum - localMean）：讓黑貓、賓士、暹羅換色後依然根根毛絲分明！
+  const furDetail = new Float32Array(nPix);
+  for (let y = 1; y < S - 1; y += 1) {
+    const row = y * S;
+    for (let x = 1; x < S - 1; x += 1) {
+      const idx = row + x;
+      const avg =
+        (furLum[idx - S - 1] + furLum[idx - S] + furLum[idx - S + 1] +
+          furLum[idx - 1] + furLum[idx] + furLum[idx + 1] +
+          furLum[idx + S - 1] + furLum[idx + S] + furLum[idx + S + 1]) / 9;
+      furDetail[idx] = furLum[idx] - avg;
+    }
+  }
+
+  const overhangData = imageToPixelData(overhangImg, overhangMeta.w, overhangMeta.h);
+  const webbingData = webbingImg && webbingMeta ? imageToPixelData(webbingImg, webbingMeta.w, webbingMeta.h) : null;
+  const beans = {};
+  PAW_BEAN_ORDER.forEach((id, i) => {
+    const meta = beansMeta[id];
+    beans[id] = {
+      meta,
+      imgData: imageToPixelData(beanImgs[i], meta.w, meta.h),
+    };
+  });
+
+  const relightMaps = buildBeanRelightMaps(S, beans);
+
+  return {
+    isSpready,
+    size: S,
+    furPx,
+    furLum,
+    furDetail,
+    overhangMeta,
+    overhangData,
+    webbingMeta,
+    webbingData,
+    beans,
+    ...relightMaps,
+  };
+}
+
 export function arePawAssetsReady() {
   return Boolean(decodedAssets);
 }
@@ -469,37 +658,33 @@ export function ensurePawAssetsLoaded() {
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
-    const [furImg, overhangImg, ...beanImgs] = await Promise.all([
-      loadImageFromUri(PAW_FUR_LAYER_URI),
-      loadImageFromUri(PAW_FUR_OVERHANG.dataUri),
-      ...PAW_BEAN_ORDER.map((id) => loadImageFromUri(PAW_BEAN_LAYERS[id].dataUri)),
+    const S = PAW_ASSET_SIZE;
+    const nPix = S * S;
+
+    const [rest, spready] = await Promise.all([
+      decodeVariantBundle(
+        {
+          furUri: PAW_FUR_LAYER_URI,
+          overhangMeta: PAW_FUR_OVERHANG,
+          beansMeta: PAW_BEAN_LAYERS,
+          webbingMeta: null,
+          isSpready: false,
+        },
+        S,
+      ),
+      decodeVariantBundle(
+        {
+          furUri: PAW_SPREADY_ASSETS.furLayerUri,
+          overhangMeta: PAW_SPREADY_ASSETS.furOverhang,
+          beansMeta: PAW_SPREADY_ASSETS.beans,
+          webbingMeta: PAW_SPREADY_ASSETS.webbing || null,
+          isSpready: true,
+        },
+        S,
+      ),
     ]);
 
-    const S = PAW_ASSET_SIZE;
-    const furImageData = imageToPixelData(furImg, S, S);
-    const furPx = furImageData.data;
-    const nPix = S * S;
-    const furLum = new Float32Array(nPix);
-    for (let i = 0; i < nPix; i += 1) {
-      const o = i * 4;
-      furLum[i] = (0.299 * furPx[o] + 0.587 * furPx[o + 1] + 0.114 * furPx[o + 2]) / 255;
-    }
-
-    // 預算 3×3 高頻毛絲浮雕細節（furLum - localMean）：讓黑貓、賓士、暹羅換色後依然根根毛絲分明！
-    const furDetail = new Float32Array(nPix);
-    for (let y = 1; y < S - 1; y += 1) {
-      const row = y * S;
-      for (let x = 1; x < S - 1; x += 1) {
-        const idx = row + x;
-        const avg =
-          (furLum[idx - S - 1] + furLum[idx - S] + furLum[idx - S + 1] +
-            furLum[idx - 1] + furLum[idx] + furLum[idx + 1] +
-            furLum[idx + S - 1] + furLum[idx + S] + furLum[idx + S + 1]) / 9;
-        furDetail[idx] = furLum[idx] - avg;
-      }
-    }
-
-    // 預算一次平滑 2D 雜訊圖（512×512，換花色重覆取用省去每像素 sin() 成本）
+    // 預算一次共用平滑 2D 雜訊圖（512×512，雙圖換花色共用零重複運算）
     const noiseMap = new Float32Array(nPix);
     for (let y = 0; y < S; y += 1) {
       const ny = y / 64;
@@ -509,24 +694,11 @@ export function ensurePawAssetsLoaded() {
       }
     }
 
-    const overhangData = imageToPixelData(overhangImg, PAW_FUR_OVERHANG.w, PAW_FUR_OVERHANG.h);
-    const beans = {};
-    PAW_BEAN_ORDER.forEach((id, i) => {
-      const meta = PAW_BEAN_LAYERS[id];
-      beans[id] = {
-        meta,
-        imgData: imageToPixelData(beanImgs[i], meta.w, meta.h),
-      };
-    });
-
     decodedAssets = {
       size: S,
-      furPx,
-      furLum,
-      furDetail,
       noiseMap,
-      overhangData,
-      beans,
+      rest,
+      spready,
     };
     return decodedAssets;
   })().catch((err) => {
@@ -620,14 +792,34 @@ function evaluateBeanColor(ramp, shade, spec, dome) {
   return [r, g, b];
 }
 
-// 合成指定花色的 512×512 照片級透明去背貓掌離屏畫布（內建 LRU 快取，切花色零延遲）
-export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
+// 合成指定花色與姿態（rest 閉掌 / spready 張開手指）的 512×512 照片級透明去背貓掌離屏畫布（內建 LRU 快取，切花色零延遲）
+function renderPawVariantCanvas(variantKey, appearance = {}, paintDoc = null) {
   if (!decodedAssets || typeof document === "undefined") return null;
+  const variant = variantKey === "spready" ? decodedAssets.spready : decodedAssets.rest;
+  if (!variant) return null;
+
   const spec = resolvePawColorSpec(appearance, paintDoc);
-  const cached = recolorCache.get(spec.key);
+  const cacheKey = `${variantKey}:${spec.key}`;
+  const cached = recolorCache.get(cacheKey);
   if (cached) return cached;
 
-  const { size: S, furPx, furLum, furDetail, noiseMap, overhangData, beans } = decodedAssets;
+  const { size: S, noiseMap } = decodedAssets;
+  const {
+    isSpready,
+    furPx,
+    furLum,
+    furDetail,
+    overhangMeta,
+    overhangData,
+    webbingMeta,
+    webbingData,
+    beans,
+    beanIdMap,
+    beanAlphaMap,
+    beanRimAoMap,
+    rimOwner,
+  } = variant;
+
   const canvas = document.createElement("canvas");
   canvas.width = S;
   canvas.height = S;
@@ -639,7 +831,7 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
   const customPrimaryRamp = spec.primaryHex ? deriveFurRampFromHex(spec.primaryHex) : null;
   const customSecondaryRamp = spec.secondaryHex ? deriveFurRampFromHex(spec.secondaryHex) : null;
 
-  // --- Layer 1：8 花色＋自訂塗裝順毛流立體換毛 ---
+  // --- Layer 1：8 花色＋自訂塗裝順毛流立體換毛（張開圖與閉掌圖保持完全一致的花斑拓撲） ---
   const furSnapshot = new Uint8ClampedArray(S * S * 3);
 
   for (let y = 0; y < S; y += 1) {
@@ -656,23 +848,22 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
 
       const lum = furLum[idx];
       const detail = furDetail[idx];
-      const nz = noiseMap[idx]; // 0..1
-      // 以實際毛絲亮度微擾動斑紋邊界，讓花斑沿著真實毛簇羽化、絕無生硬切塊！
+      const nz = noiseMap[idx];
       const furJitter = (nz - 0.5) * 0.24 + (lum - 0.8) * 0.16 + detail * 0.55;
       const nx = (x - 256) / 180;
+      // 張開圖四趾外擴較寬，將上半趾區的橫向花斑座標微收斂至與閉掌同一解剖方位，確保雙圖變形 0 跳斑！
+      const toeSpreadComp = isSpready ? smoothstep(0.18, -0.55, ny) : 0;
+      const nxPat = nx * (1 - 0.18 * toeSpreadComp);
 
       if (spec.mode === "cream_white") {
         shadeFurRamp(FUR_RAMPS.creamWhite, lum, detail, out, o);
       } else if (spec.mode === "jerry_blue") {
-        // 厚實英短藍灰毛＋趾間與手腕微淡銀藍柔光
         const toeMist = smoothstep(-0.35, -0.95, ny + furJitter * 0.45) * 0.14;
         blendTwoFurRamps(FUR_RAMPS.jerryBlue, FUR_RAMPS.silverBase, toeMist, lum, detail, out, o);
       } else if (spec.mode === "ginger_tabby") {
-        // 暖橘白毛：趾周柔奶油白＋外側與掌腕暖橘毛＋柔和弧形橘虎斑條紋！
-        const distCenter = Math.hypot(nx * 1.15, (ny + 0.12) * 0.95);
+        const distCenter = Math.hypot(nxPat * 1.15, (ny + 0.12) * 0.95);
         const gingerArea = smoothstep(0.32, 0.78, distCenter + Math.max(0, ny - 0.18) * 0.72 + furJitter);
-        // 沿手腕與側邊自然弧形虎斑條紋
-        const stripePhase = Math.sin((ny * 8.6 + Math.abs(nx) * 2.8 + (nz - 0.5) * 1.4) * Math.PI * 0.5);
+        const stripePhase = Math.sin((ny * 8.6 + Math.abs(nxPat) * 2.8 + (nz - 0.5) * 1.4) * Math.PI * 0.5);
         const stripeW = smoothstep(0.36, 0.84, stripePhase) * smoothstep(0.18, 0.72, gingerArea) * 0.76;
 
         const baseTmp = [0, 0, 0];
@@ -689,12 +880,11 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
           out[o + 2] = baseTmp[2];
         }
       } else if (spec.mode === "calico") {
-        // 三花貓：溫潤白底＋左上／左掌自然毛流焦糖橘斑＋右掌側／右下腕絲絨炭黑斑！
-        const dOrange1 = Math.hypot((nx + 0.62) * 1.15, (ny + 0.52) * 0.95) + furJitter * 0.85;
+        const dOrange1 = Math.hypot((nxPat + 0.62) * 1.15, (ny + 0.52) * 0.95) + furJitter * 0.85;
         const dOrange2 = Math.hypot((nx + 0.54) * 1.25, (ny - 0.74) * 1.15) + furJitter * 0.85;
         const orangeW = Math.max(smoothstep(0.68, 0.36, dOrange1), smoothstep(0.56, 0.28, dOrange2) * 0.92);
 
-        const dBlack1 = Math.hypot((nx - 0.64) * 1.15, (ny + 0.22) * 0.92) + furJitter * 0.85;
+        const dBlack1 = Math.hypot((nxPat - 0.64) * 1.15, (ny + 0.22) * 0.92) + furJitter * 0.85;
         const dBlack2 = Math.hypot((nx - 0.38) * 1.1, (ny - 0.82) * 1.1) + furJitter * 0.85;
         const blackW = Math.max(smoothstep(0.68, 0.36, dBlack1), smoothstep(0.58, 0.28, dBlack2) * 0.95);
 
@@ -713,28 +903,25 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
           out[o + 2] = tmp[2];
         }
       } else if (spec.mode === "tuxedo") {
-        // 賓士貓：深炭黑柔絲毛手腕與掌心＋自然毛緣柔羽化雪白指尖白襪邊！
-        const sockBoundary = -0.05 + Math.cos(nx * 2.2) * 0.13 + furJitter * 0.78;
+        // 賓士貓：張開時外二趾微向下張開，白襪線順應趾扇弧度微下彎，四趾穩穿雪白白襪！
+        const splayArch = isSpready ? Math.min(0.24, nx * nx * 0.20) : 0;
+        const sockBoundary = -0.05 + Math.cos(nxPat * 2.2) * 0.13 + splayArch + furJitter * 0.78;
         const whiteTipW = smoothstep(sockBoundary + 0.24, sockBoundary - 0.16, ny);
         blendTwoFurRamps(FUR_RAMPS.charcoalVelvet, FUR_RAMPS.snowWhite, whiteTipW, lum, detail, out, o);
       } else if (spec.mode === "silver_tabby") {
-        // 美短銀虎斑：冷銀灰毛＋自然弧形銀黑虎斑紋
-        const band = Math.sin((ny * 8.2 + Math.abs(nx) * 3.1 + (nz - 0.5) * 1.45) * Math.PI * 0.5);
-        const sideWeight = smoothstep(0.18, 0.72, Math.abs(nx) + Math.max(0, ny - 0.25) * 0.65);
+        const band = Math.sin((ny * 8.2 + Math.abs(nxPat) * 3.1 + (nz - 0.5) * 1.45) * Math.PI * 0.5);
+        const sideWeight = smoothstep(0.18, 0.72, Math.abs(nxPat) + Math.max(0, ny - 0.25) * 0.65);
         const stripeW = smoothstep(0.28, 0.80, band) * (0.32 + 0.56 * sideWeight);
         blendTwoFurRamps(FUR_RAMPS.silverBase, FUR_RAMPS.silverStripe, stripeW, lum, detail, out, o);
       } else if (spec.mode === "siamese") {
-        // 暹羅重點色：奶白下腕往上漸層暈染為可可焦糖重點色！
-        const pointCurve = (0.72 - ny) * 0.82 + Math.abs(nx) * 0.14 + furJitter * 0.55;
+        const pointCurve = (0.72 - ny) * 0.82 + Math.abs(nxPat) * 0.14 + furJitter * 0.55;
         const sealW = smoothstep(0.14, 0.92, pointCurve);
         blendTwoFurRamps(FUR_RAMPS.siameseCream, FUR_RAMPS.siameseSeal, sealW, lum, detail, out, o);
       } else if (spec.mode === "cosmic_black") {
-        // 宇宙黑貓：絲絨深夜黑藍毛，保留根根細毛絲銀藍光澤絕不變黑塊！
         shadeFurRamp(FUR_RAMPS.cosmicBlack, lum, detail, out, o);
       } else {
-        // 自訂 2D 塗裝或 custom 花色
         if (customSecondaryRamp) {
-          const accW = smoothstep(0.55, 0.22, Math.hypot(nx - 0.48, ny - 0.56) + furJitter * 0.8) * 0.72;
+          const accW = smoothstep(0.55, 0.22, Math.hypot(nxPat - 0.48, ny - 0.56) + furJitter * 0.8) * 0.72;
           blendTwoFurRamps(customPrimaryRamp, customSecondaryRamp, accW, lum, detail, out, o);
         } else {
           shadeFurRamp(customPrimaryRamp || FUR_RAMPS.jerryBlue, lum, detail, out, o);
@@ -749,7 +936,48 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
     }
   }
 
-  // --- Layer 2：5 顆獨立肉球立體微顆粒還原（含三花／賓士大掌墊自然雙色花豆！） ---
+  // --- Layer 1.5（張開手指專屬）：趾間拉扯透膚粉蹼張力（隨花色自動匹配粉嫩／煙燻／深可可皮蹼！） ---
+  if (webbingData && webbingMeta) {
+    const wPx = webbingData.data;
+    const { x: wx0, y: wy0, w: wW, h: wH } = webbingMeta;
+    const mainRamp = BEAN_RAMPS[spec.main] || BEAN_RAMPS.sakura;
+    const webCol = mainRamp.webbing || [228, 134, 152];
+    const webStrength = spec.isDarkFur ? 0.58 : 0.76;
+
+    for (let ly = 0; ly < wH; ly += 1) {
+      const gy = wy0 + ly;
+      const outRow = gy * S;
+      const wRow = ly * wW;
+      for (let lx = 0; lx < wW; lx += 1) {
+        const wo = (wRow + lx) * 4;
+        const wA = (wPx[wo + 3] / 255) * webStrength;
+        if (wA < 0.015) continue;
+
+        const gx = wx0 + lx;
+        const idx = outRow + gx;
+        const o = idx * 4;
+        if (out[o + 3] === 0) continue;
+
+        // 以原圖趾縫光影（wPx[wo]）調變皮蹼深淺，毛稀疏凹谷處呈現真實拉緊微透紅皮蹼！
+        const shadeFactor = clamp(wPx[wo] / 210, 0.52, 1.12);
+        const wr = clampByte(webCol[0] * shadeFactor);
+        const wg = clampByte(webCol[1] * shadeFactor);
+        const wb = clampByte(webCol[2] * shadeFactor);
+
+        out[o] = clampByte(out[o] * (1 - wA) + wr * wA);
+        out[o + 1] = clampByte(out[o + 1] * (1 - wA) + wg * wA);
+        out[o + 2] = clampByte(out[o + 2] * (1 - wA) + wb * wA);
+
+        // 同步微溫潤 furSnapshot，使壓邊毛絲自然與張力皮蹼銜接
+        const f3 = idx * 3;
+        furSnapshot[f3] = clampByte(furSnapshot[f3] * (1 - wA * 0.45) + wr * (wA * 0.45));
+        furSnapshot[f3 + 1] = clampByte(furSnapshot[f3 + 1] * (1 - wA * 0.45) + wg * (wA * 0.45));
+        furSnapshot[f3 + 2] = clampByte(furSnapshot[f3 + 2] * (1 - wA * 0.45) + wb * (wA * 0.45));
+      }
+    }
+  }
+
+  // --- Layer 2：5 顆獨立肉球立體微顆粒還原（含三花／賓士大掌墊自然雙色花豆，與閉掌 100% 顏色位置一致！） ---
   for (const id of PAW_BEAN_ORDER) {
     const { meta, imgData } = beans[id];
     const bPx = imgData.data;
@@ -778,7 +1006,6 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
 
         let col = evaluateBeanColor(baseRamp, shade, specVal, dome);
 
-        // 三花／賓士大掌墊真實有機黑色素花斑（自然柔邊、完整保留同一張肉球微顆粒！）
         if (blotchCfg && blotchRamp) {
           const rx = (gx - meta.cx) / Math.max(1, meta.rx);
           const ry = (gy - meta.cy) / Math.max(1, meta.ry);
@@ -795,8 +1022,7 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
           }
         }
 
-        // 肉球邊緣毛窩環境遮蔽（讓肉球自然深嵌在毛皮凹槽裡）
-        const rimCrease = bMask * (1 - bMask) * 4; // 0..1 在交界處最高
+        const rimCrease = bMask * (1 - bMask) * 4;
         const bgDim = 1 - rimCrease * 0.16;
         const bgR = out[o] * bgDim;
         const bgG = out[o + 1] * bgDim;
@@ -811,7 +1037,7 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
 
   // --- Layer 3：回貼換色後的細毛壓邊 furOverhang（讓每顆肉球依然被真實細毛絲微微蓋過！） ---
   const ohPx = overhangData.data;
-  const { x: ohX, y: ohY, w: ohW, h: ohH } = PAW_FUR_OVERHANG;
+  const { x: ohX, y: ohY, w: ohW, h: ohH } = overhangMeta;
   for (let ly = 0; ly < ohH; ly += 1) {
     const gy = ohY + ly;
     const outRow = gy * S;
@@ -827,7 +1053,6 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
       if (out[o + 3] === 0) continue;
 
       const f3 = idx * 3;
-      // 壓過肉球的毛尖微吃一點環境邊緣反光，確保深色細毛在深色或粉色豆緣都根根清晰
       const tipLift = spec.isDarkFur ? 1.12 : 1.03;
       const fr = Math.min(255, furSnapshot[f3] * tipLift);
       const fg = Math.min(255, furSnapshot[f3 + 1] * tipLift);
@@ -841,7 +1066,7 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
 
   ctx.putImageData(outImg, 0, 0);
 
-  // 同步預算一份預乘 Alpha 像素緩衝（供 pawMeshWarp 逐像素無接縫雙線性變形使用，每幀 0 次 getImageData！）
+  // 同步預算預乘 Alpha 像素緩衝（供 pawMeshWarp 逐像素無接縫變形與雙圖光學融合使用，每幀 0 次 getImageData！）
   const premul = new Uint8ClampedArray(S * S * 4);
   for (let i = 0; i < S * S * 4; i += 4) {
     const a = out[i + 3];
@@ -860,16 +1085,28 @@ export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
     }
   }
 
-  // 把預乘緩衝直接掛在離屏 canvas 物件上，完全相容舊呼叫端又能讓網格變形 0 拷貝存取
+  // 把預乘緩衝與每像素肉球／毛縫 AO 索引表掛在離屏畫布上，零拷貝供 3D 法線凹陷打光讀取！
   canvas._pawPremul = premul;
   canvas._pawSize = S;
+  canvas._pawBeanId = beanIdMap;
+  canvas._pawBeanAlpha = beanAlphaMap;
+  canvas._pawBeanRimAo = beanRimAoMap;
+  canvas._pawRimOwner = rimOwner;
 
   if (recolorCache.size >= MAX_CACHE) {
     const oldestKey = recolorCache.keys().next().value;
     recolorCache.delete(oldestKey);
   }
-  recolorCache.set(spec.key, canvas);
+  recolorCache.set(cacheKey, canvas);
   return canvas;
+}
+
+export function getRecoloredPawCanvas(appearance = {}, paintDoc = null) {
+  return renderPawVariantCanvas("rest", appearance, paintDoc);
+}
+
+export function getRecoloredSpreadyPawCanvas(appearance = {}, paintDoc = null) {
+  return renderPawVariantCanvas("spready", appearance, paintDoc);
 }
 
 export function clearPawRecolorCache() {

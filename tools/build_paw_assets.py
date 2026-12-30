@@ -1,7 +1,7 @@
 """
-管什麼：從候選 B 高清貓肉球原圖（tools/assets/chubby_kitten_paw_beans.jpg）執行專業細毛級去背、背景暖奶油溢色解混（Color Decontamination）、手腕底部絨毛自然羽化，並分層切出 furLayer、5 顆獨立 beanLayers（main + toe0..toe3）與 furOverhang 細毛壓邊遮罩，輸出離線零依賴資料模組 src/core/pawAssets.js 與除錯檢核圖。
+管什麼：從候選 B 高清閉掌原圖（chubby_kitten_paw_beans.jpg）與同源手指張開張力原圖（chubby_kitten_paw_spready.jpg）執行專業細毛級去背、背景暖奶油溢色解混（Color Decontamination）、手腕底部絨毛自然羽化，並分層切出雙套 furLayer、5 顆獨立 beanLayers（main + toe0..toe3）、furOverhang 細毛壓邊遮罩與張開趾間粉蹼張力遮罩（webbing），輸出離線零依賴資料模組 src/core/pawAssets.js 與除錯檢核圖。
 誰呼叫：開發者或建置流程以 `uv run --with pillow --with numpy --with scipy python tools/build_paw_assets.py` 執行。
-關鍵數值：原生 900×900 高解析 Closed-Form Matting 解算細毛 alpha 後無暈降採樣至 512×512；輸出 WebP Data URI 內嵌於 src/core/pawAssets.js，總體積壓於 160 KB 內以維持擴充 ZIP < 900 KB。
+關鍵數值：原生 900×900 高解析 Closed-Form Matting 解算細毛 alpha 後無暈降採樣至 512×512；雙套 WebP Data URI 內嵌於 src/core/pawAssets.js，總二進位壓於 280 KB 內以維持擴充 ZIP < 950 KB。
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import base64
 import io
 import json
 import math
-import os
 from pathlib import Path
 
 import numpy as np
@@ -19,13 +18,15 @@ from scipy import ndimage, sparse
 from scipy.sparse.linalg import spsolve
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC_JPG = ROOT / "tools" / "assets" / "chubby_kitten_paw_beans.jpg"
+SRC_REST_JPG = ROOT / "tools" / "assets" / "chubby_kitten_paw_beans.jpg"
+SRC_SPREADY_JPG = ROOT / "tools" / "assets" / "chubby_kitten_paw_spready.jpg"
 OUT_JS = ROOT / "src" / "core" / "pawAssets.js"
-DEBUG_DIR = ROOT / "qa_proof_v14"
+DEBUG_DIR = ROOT / "qa_proof_v15"
 
 TARGET_SIZE = 512
-# 在 1024×1024 原圖上精準置中裁切 900×900（頂部留足 105px 供肉球開花與探爪伸展，左右各留 132px 供彈性揉捏變形）
-CROP_BOX = (60, 46, 960, 946)  # (left, top, right, bottom)
+# 閉掌與張開圖皆在 1024×1024 上採精準對位 900×900 裁切（張開圖微調 +2px X, +3px Y 使大掌墊與腕軸心與閉掌對齊至 < 1px！）
+CROP_BOX_REST = (60, 46, 960, 946)
+CROP_BOX_SPREADY = (62, 49, 962, 949)
 
 
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
@@ -33,15 +34,19 @@ def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     return t * t * (3.0 - 2.0 * t)
 
 
-def fit_cubic_background(img: np.ndarray) -> np.ndarray:
+def fit_cubic_background(img: np.ndarray, side_margin: int = 96, top_margin: int = 78) -> np.ndarray:
     """以周邊純攝影棚背景區域擬合 2D 三次多項式背景場 B(x,y)，還原暖奶油微漸層。"""
     h, w, _ = img.shape
     yy, xx = np.mgrid[0:h, 0:w]
     xn = xx / float(w) - 0.5
     yn = yy / float(h) - 0.5
 
-    # 上、左、右安全無毛邊帶
-    bg_mask = (yy < 78) | ((xx < 96) & (yy < 840)) | ((xx > w - 96) & (yy < 840))
+    # 上、左、右安全無毛邊帶（張開圖因左右外趾較寬，使用較緊緻之安全外邊帶）
+    bg_mask = (
+        (yy < top_margin)
+        | ((xx < side_margin) & (yy < 840))
+        | ((xx > w - side_margin) & (yy < 840))
+    )
     terms = [
         np.ones_like(xn),
         xn,
@@ -62,7 +67,12 @@ def fit_cubic_background(img: np.ndarray) -> np.ndarray:
     return bg
 
 
-def build_trimap(img: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def build_trimap(
+    img: np.ndarray,
+    bg: np.ndarray,
+    side_guard: int = 88,
+    top_guard: int = 72,
+) -> tuple[np.ndarray, np.ndarray]:
     """
     結合色差、冷白毛色相偏移（抗白毛貼奶油底）與局部細毛紋理標準差建立精準三值圖（Trimap）：
     0.0 = 確定背景，0.5 = 細毛半透明未知帶，1.0 = 確定前景貓掌。
@@ -93,7 +103,7 @@ def build_trimap(img: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarra
     )
     # 清除四周攝影棚邊角雜訊
     yy, xx = np.mgrid[0:h, 0:w]
-    fg_cue &= (yy >= 72) & (xx >= 88) & (xx <= w - 88)
+    fg_cue &= (yy >= top_guard) & (xx >= side_guard) & (xx <= w - side_guard)
 
     # 形態學閉合填補內部平滑亮毛與毛縫，取連接手腕的最大連通塊
     closed = ndimage.binary_closing(fg_cue, iterations=6)
@@ -106,19 +116,21 @@ def build_trimap(img: np.ndarray, bg: np.ndarray) -> tuple[np.ndarray, np.ndarra
     sizes = ndimage.sum(filled, lbl, range(1, ncomp + 1))
     main_mask = lbl == (1 + int(np.argmax(sizes)))
 
-    # 細毛邊緣精修：輕微開運算去孤立噪點，並做溫和半徑圓形閉合修順左下白毛腕邊，保持真實茸毛輪廓
+    # 細毛邊緣精修：輕微開運算去孤立噪點，保持真實茸毛輪廓
     core_mask = ndimage.binary_opening(main_mask, iterations=3)
     core_mask = ndimage.binary_closing(core_mask, iterations=3)
     core_mask = ndimage.binary_fill_holes(core_mask)
 
-    # Definite FG（往內縮 10px，但保護底邊手腕直接到底）
+    # Definite FG（往內縮 10px，保護底邊手腕直接到底）
     pad_fg = np.pad(core_mask, ((0, 16), (0, 0)), mode="edge")
     def_fg = ndimage.binary_erosion(pad_fg, iterations=10)[:-16, :]
 
-    # Definite BG（往外擴 13px 涵蓋所有探出細毛絲，同時避免左下背景噪點外凸）
+    # Definite BG（往外擴 13px 涵蓋所有探出細毛絲）
     pad_bg = np.pad(core_mask, ((0, 16), (0, 0)), mode="edge")
     outer_halo = ndimage.binary_dilation(pad_bg, iterations=13)[:-16, :]
-    def_bg = (~outer_halo) | (yy < 64) | (xx < 80) | (xx > w - 80)
+    bg_x_guard = max(16, side_guard - 8)
+    bg_y_guard = max(36, top_guard - 8)
+    def_bg = (~outer_halo) | (yy < bg_y_guard) | (xx < bg_x_guard) | (xx > w - bg_x_guard)
     def_bg &= ~def_fg
 
     trimap = np.full((h, w), 0.5, dtype=np.float32)
@@ -302,27 +314,45 @@ def downsample_premultiplied(rgb: np.ndarray, alpha: np.ndarray, size: int) -> t
     return unpremul, out_a
 
 
-def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, dict, np.ndarray]:
+def segment_beans_and_overhang(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    is_spready: bool = False,
+) -> tuple[np.ndarray, dict, dict, dict | None, np.ndarray, np.ndarray]:
     """
     在 512×512 精準分割 5 顆獨立肉球（main + toe0..toe3）、抽取微顆粒立體明暗／柔光／飽滿度通道、
-    產生壓過肉球邊緣的半透明細毛遮罩 furOverhang，並輸出零粉紅殘留的中性立體白毛 furLayer。
+    產生壓過肉球邊緣的半透明細毛遮罩 furOverhang；張開圖額外萃取趾間拉伸粉蹼遮罩 webbing；
+    並輸出零粉紅殘留的中性立體白毛 furLayer。
     """
     h, w, _ = rgb.shape
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
 
     # 精準粉紅肉球指標：暖粉紅 R >> G 且 G 與 B 接近（毛皮則 R≈G≈B）
     pinkness = (r - g) - 0.30 * np.maximum(0.0, g - b)
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    lum_smooth = ndimage.gaussian_filter(lum, sigma=2.2)
 
-    # 1) 先以乾淨門檻定位 5 個核心連通區（main + 4 toes）
-    core_bean_bin = (pinkness > 26.0) & (r > 115.0) & (alpha > 0.85)
-    core_bean_bin = ndimage.binary_opening(core_bean_bin, iterations=2)
-    core_bean_bin = ndimage.binary_fill_holes(core_bean_bin)
+    # 局部 5×5 亮度標準差：肉球皮面細緻平滑，趾間毛皮覆蓋的粉紅皮蹼則高頻毛絲紋理顯著較高
+    mean5 = ndimage.uniform_filter(lum, size=5)
+    std5 = np.sqrt(np.maximum(0.0, ndimage.uniform_filter(lum * lum, size=5) - mean5 * mean5))
+
+    # 1) 定位 5 個核心光滑肉球連通區（main + 4 toes）
+    if is_spready:
+        core_bean_bin = (pinkness > 38.0) & (r > 120.0) & (std5 < 16.0) & (alpha > 0.85)
+        core_bean_bin = ndimage.binary_opening(core_bean_bin, iterations=2)
+        core_bean_bin = ndimage.binary_fill_holes(core_bean_bin)
+        min_area = 2300
+    else:
+        core_bean_bin = (pinkness > 26.0) & (r > 115.0) & (alpha > 0.85)
+        core_bean_bin = ndimage.binary_opening(core_bean_bin, iterations=2)
+        core_bean_bin = ndimage.binary_fill_holes(core_bean_bin)
+        min_area = 350
 
     lbl, ncomp = ndimage.label(core_bean_bin)
     comps = []
     for cid in range(1, ncomp + 1):
         ys, xs = np.where(lbl == cid)
-        if len(ys) < 350:
+        if len(ys) < min_area:
             continue
         comps.append({
             "cid": cid,
@@ -333,7 +363,7 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
         })
 
     if len(comps) != 5:
-        raise RuntimeError(f"預期偵測到 5 顆獨立肉球，實得 {len(comps)} 顆：{[c['area'] for c in comps]}")
+        raise RuntimeError(f"預期偵測到 5 顆獨立肉球 (spready={is_spready})，實得 {len(comps)} 顆：{[c['area'] for c in comps]}")
 
     # 面積最大者為大掌墊 main，其餘 4 顆依 X 由左至右排序為 toe0..toe3
     comps.sort(key=lambda c: c["area"], reverse=True)
@@ -341,38 +371,46 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
     toe_comps = sorted(comps[1:], key=lambda c: c["cx"])
     ordered = [("main", main_comp)] + [(f"toe{i}", toe_comps[i]) for i in range(4)]
 
+    # 張開圖：先將高門檻種子輕微回補至完整肉球亮部（包含左上反光淡粉／亮白穹頂），並做橢圓閉合補齊高光亮斑，同時排除高紋理趾間粉蹼
+    if is_spready:
+        close_struct = np.ones((9, 9), dtype=bool)
+        for name, comp in ordered:
+            grow_zone = ndimage.binary_dilation(comp["mask"], iterations=8)
+            bean_skin = (
+                ((pinkness > 24.0) & (std5 < 14.5))
+                | ((pinkness > 12.0) & (lum > 180.0) & (std5 < 12.0))
+                | ((pinkness > 6.0) & (lum > 202.0) & (std5 < 10.5))
+            )
+            grown = comp["mask"] | (grow_zone & bean_skin & (alpha > 0.85))
+            grown = ndimage.binary_closing(grown, structure=close_struct)
+            grown = ndimage.binary_fill_holes(grown)
+            glbl, _ = ndimage.label(grown)
+            seed_vals = glbl[comp["mask"]]
+            main_gid = int(np.bincount(seed_vals[seed_vals > 0]).argmax())
+            comp["mask"] = ndimage.binary_fill_holes(glbl == main_gid)
+
     # 2) 建立每顆肉球的平滑連續遮罩（0..1）與毛緣壓邊遮罩 furOverhang
-    # 計算局部毛絲高頻紋理，用來偵測肉球邊緣探入肉球上方的細毛絲！
-    lum = 0.299 * r + 0.587 * g + 0.114 * b
-    lum_smooth = ndimage.gaussian_filter(lum, sigma=2.2)
-    # 肉球內部的柔紅連續機率圖：pinkness ∈ [14, 34] 平滑過渡
-    pink_soft = smoothstep(13.0, 32.0, pinkness)
+    pink_soft = smoothstep(16.0 if is_spready else 13.0, 35.0 if is_spready else 32.0, pinkness)
 
     total_bean_mask = np.zeros((h, w), dtype=np.float32)
     fur_overhang = np.zeros((h, w), dtype=np.float32)
     beans_meta: dict[str, dict] = {}
 
-    # 預先計算全圖肉球幾何中心供開花與指甲方向校準
-    main_cx = main_comp["cx"]
-    main_cy = main_comp["cy"]
-
     for name, comp in ordered:
         # 每顆肉球專屬擴張區域（避免互相干擾）
-        region = ndimage.binary_dilation(comp["mask"], iterations=9)
+        dil_iters = 7 if is_spready else 9
+        region = ndimage.binary_dilation(comp["mask"], iterations=dil_iters)
         dist_in = ndimage.distance_transform_edt(comp["mask"])
         dist_out = ndimage.distance_transform_edt(~comp["mask"])
 
-        # 基礎平滑遮罩：在肉球外緣依實際粉紅度平滑過渡，既保留完整肉感又讓細毛自然切入邊緣
-        rim_falloff = 1.0 - smoothstep(0.0, 7.0, dist_out)
-        mask_i = np.where(comp["mask"], np.maximum(pink_soft, smoothstep(0.5, 4.0, dist_in)), pink_soft * rim_falloff)
+        rim_falloff = 1.0 - smoothstep(0.0, 5.5 if is_spready else 7.0, dist_out)
+        in_core = smoothstep(0.2, 2.2, dist_in) if is_spready else smoothstep(0.5, 4.0, dist_in)
+        mask_i = np.where(comp["mask"], np.maximum(pink_soft, in_core), pink_soft * rim_falloff)
         mask_i *= region.astype(np.float32)
-        # 極輕微 0.8px 反鋸齒柔化
         mask_i = np.clip(ndimage.gaussian_filter(mask_i, sigma=0.75), 0.0, 1.0)
         mask_i[mask_i < 0.02] = 0.0
 
-        # 偵測肉球周緣「毛壓肉球」細毛覆蓋層 furOverhang：
-        # 在距離肉球邊緣 -7px（微蓋進肉球內部）到 +4px（緊貼邊緣）的狹窄毛邊帶，
-        # 結合非粉紅毛絲比例＋細毛高頻絲紋，讓所有 5 顆肉球在換色後依然深埋於真實毛絨中！
+        # 偵測肉球周緣「毛壓肉球」細毛覆蓋層 furOverhang
         rim_band = ((dist_in > 0.0) & (dist_in <= 7.5)) | ((dist_out > 0.0) & (dist_out <= 4.0))
         hair_hf_local = np.clip((lum - lum_smooth + 10.0) / 24.0, 0.25, 1.25)
         hair_whisp = (1.0 - smoothstep(14.0, 44.0, pinkness)) * smoothstep(75.0, 175.0, lum) * hair_hf_local
@@ -399,42 +437,39 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
         cxx = float((dx * dx * mask_i[y0:y1, x0:x1]).sum() / w_sum)
         cyy = float((dy * dy * mask_i[y0:y1, x0:x1]).sum() / w_sum)
         cxy = float((dx * dy * mask_i[y0:y1, x0:x1]).sum() / w_sum)
-        # 主軸角度（對大掌墊鎖定 0，對 4 趾豆算長軸偏角）
+
         if name == "main":
             angle = 0.0
             rx = float((xs.max() - xs.min()) * 0.5)
             ry = float((ys.max() - ys.min()) * 0.5)
         else:
             evals, evecs = np.linalg.eigh(np.array([[cxx, cxy], [cxy, cyy]]))
-            major_vec = evecs[:, 1]  # 長軸（約略指向趾尖上方）
+            major_vec = evecs[:, 1]
             if major_vec[1] > 0:
                 major_vec = -major_vec
             angle = float(math.atan2(major_vec[0], -major_vec[1]))
-            # 沿局部長短軸量測實半徑
             rx = float(2.05 * math.sqrt(max(1.0, evals[0])))
             ry = float(2.05 * math.sqrt(max(1.0, evals[1])))
 
-        # 萃取該顆肉球 3 通道照片級立體結構（R=微顆粒明暗, G=柔光高光, B=中心飽滿度, A=精細遮罩）：
+        # 萃取該顆肉球 3 通道照片級立體結構（R=微顆粒明暗, G=柔光高光, B=中心飽滿度, A=精細遮罩）
         sub_rgb = rgb[y0:y1, x0:x1]
         sub_m = mask_i[y0:y1, x0:x1]
         sub_lum = 0.299 * sub_rgb[..., 0] + 0.587 * sub_rgb[..., 1] + 0.114 * sub_rgb[..., 2]
-        # 保留 100% 原始微顆粒與立體穹頂陰影：
-        # 在該肉球內部對照標準亮度範圍 [88..236] 正規化到 [0.16..0.98]，讓淺粉豆與深黑巧豆都立體不平色！
         valid_lums = sub_lum[sub_m > 0.55]
         p05 = float(np.percentile(valid_lums, 4))
         p95 = float(np.percentile(valid_lums, 97))
-        # 加上微小共用基準讓 5 顆肉球之間保留真實光影層次（左側受光略亮、右側略陰）
-        shade_norm = np.clip((sub_lum - (p05 * 0.55 + 78.0 * 0.45)) / max(45.0, (p95 * 0.55 + 236.0 * 0.45) - (p05 * 0.55 + 78.0 * 0.45)), 0.0, 1.0)
-        # 額外疊回 1.15× 微顆粒高頻細節（水蜜桃霧面質感！）
+        shade_norm = np.clip(
+            (sub_lum - (p05 * 0.55 + 78.0 * 0.45)) / max(45.0, (p95 * 0.55 + 236.0 * 0.45) - (p05 * 0.55 + 78.0 * 0.45)),
+            0.0,
+            1.0,
+        )
         sub_hf = (sub_lum - ndimage.gaussian_filter(sub_lum, sigma=2.0)) / 255.0
         shade_ch = np.clip(shade_norm + sub_hf * 0.45, 0.0, 1.0)
 
-        # G 通道：柔和天鵝絨高光（頂部受光最亮且飽和度偏白嫩處）
         sat = (sub_rgb[..., 0] - np.minimum(sub_rgb[..., 1], sub_rgb[..., 2])) / np.maximum(sub_rgb[..., 0], 1.0)
         spec_ch = smoothstep(0.66, 0.98, shade_norm) * (1.0 - smoothstep(0.28, 0.55, sat) * 0.45)
         spec_ch = np.clip(ndimage.gaussian_filter(spec_ch, sigma=1.1), 0.0, 1.0)
 
-        # B 通道：中心穹頂飽滿度（距離邊緣越深越飽滿，用於暗色肉球立體提亮與按壓次表面發紅）
         sub_dist = ndimage.distance_transform_edt(sub_m > 0.35)
         max_d = max(6.0, float(sub_dist.max()))
         dome_ch = np.clip(smoothstep(0.0, max_d * 0.78, sub_dist), 0.0, 1.0)
@@ -445,9 +480,8 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
         bean_rgba[..., 2] = np.round(dome_ch * 255.0).astype(np.uint8)
         bean_rgba[..., 3] = np.round(sub_m * 255.0).astype(np.uint8)
 
-        # 無損 WebP（體積小且 RGB 獨立通道零色度抽樣串色！）
         buf = io.BytesIO()
-        Image.fromarray(bean_rgba, mode="RGBA").save(buf, format="WEBP", lossless=True, quality=92, method=6)
+        Image.fromarray(bean_rgba, mode="RGBA").save(buf, format="WEBP", lossless=True, quality=90, method=6)
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
         entry = {
@@ -469,13 +503,20 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
 
         if name != "main":
             idx = int(name[3:])
-            # 解剖對稱微扇形探爪角度（四趾自然略微外展，避免內二趾朝內歪斜）
-            anatomical_ang = [-0.40, -0.10, 0.10, 0.40][idx]
-            claw_ang = anatomical_ang * 0.72 + angle * 0.28
-            # 趾尖毛縫探爪基準點：精準落在各趾豆正上方 2–4px 毛縫內
-            entry["tipX"] = round(cx + math.sin(claw_ang) * (ry * 0.98), 2)
-            entry["tipY"] = round(cy - math.cos(claw_ang) * (ry * 0.98), 2)
-            entry["clawAngle"] = round(claw_ang, 4)
+            if is_spready:
+                # 對應真實張開母圖 4 趾外扇角度與趾尖毛鞘座標（實測比對 1798614494599 亮爪圖校準！）
+                anatomical_ang = [-0.95, -0.17, 0.17, 0.86][idx]
+                claw_ang = anatomical_ang * 0.80 + angle * 0.20
+                tip_dist = [ry * 1.18, ry * 1.14, ry * 1.14, ry * 1.16][idx]
+                entry["tipX"] = round(cx + math.sin(claw_ang) * tip_dist, 2)
+                entry["tipY"] = round(cy - math.cos(claw_ang) * tip_dist, 2)
+                entry["clawAngle"] = round(claw_ang, 4)
+            else:
+                anatomical_ang = [-0.40, -0.10, 0.10, 0.40][idx]
+                claw_ang = anatomical_ang * 0.72 + angle * 0.28
+                entry["tipX"] = round(cx + math.sin(claw_ang) * (ry * 0.98), 2)
+                entry["tipY"] = round(cy - math.cos(claw_ang) * (ry * 0.98), 2)
+                entry["clawAngle"] = round(claw_ang, 4)
             entry["spreadSign"] = -1 if idx < 2 else 1
             entry["spreadWeight"] = 1.0 if idx in (0, 3) else 0.48
         else:
@@ -484,29 +525,54 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
 
         beans_meta[name] = entry
 
-    # 3) 產出中性立體白毛 furLayer：
-    # - 去除攝影棚暖黃微偏色，使中性毛呈現純淨立體白毛灰階＋極淡自然暖陰影，換藍灰／銀虎斑／黑貓絕不偏綠泥濁！
-    # - 去除肉球區域內部的粉紅溢色（僅留柔和毛縫凹陷暗影），避免換黑巧肉球時透出粉紅細圈！
+    # 3) 若為張開手指圖：萃取「趾間拉扯粉紅皮蹼（webbing）」連續遮罩供 8 花色同色系透膚渲染！
+    webbing_meta = None
+    if is_spready:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        # 限制在趾縫與掌心上方張力區（不含手腕下部）
+        valley_zone = (yy >= 120) & (yy <= 310) & (xx >= 80) & (xx <= 435) & (alpha > 0.75)
+        not_bean = np.clip(1.0 - total_bean_mask * 1.25, 0.0, 1.0)
+        # 粉蹼特質：毛縫下透出明顯暖紅粉膚（pinkness ∈ [11..42]）且位在肉球之外的趾間谷地
+        web_raw = smoothstep(10.5, 36.0, pinkness) * not_bean * valley_zone.astype(np.float32)
+        web_smooth = np.clip(ndimage.gaussian_filter(web_raw, sigma=1.6) * 0.92, 0.0, 0.88)
+        web_smooth[web_smooth < 0.03] = 0.0
+        wy, wx = np.where(web_smooth > 0.03)
+        if len(wy) > 20:
+            wx0, wy0 = max(0, int(wx.min()) - 2), max(0, int(wy.min()) - 2)
+            wx1, wy1 = min(w, int(wx.max()) + 3), min(h, int(wy.max()) + 3)
+            web_rgba = np.zeros((wy1 - wy0, wx1 - wx0, 4), dtype=np.uint8)
+            web_lum = np.clip(lum[wy0:wy1, wx0:wx1], 0, 255).astype(np.uint8)
+            web_rgba[..., 0] = web_lum
+            web_rgba[..., 1] = web_lum
+            web_rgba[..., 2] = web_lum
+            web_rgba[..., 3] = np.round(web_smooth[wy0:wy1, wx0:wx1] * 255.0).astype(np.uint8)
+            wbuf = io.BytesIO()
+            Image.fromarray(web_rgba, mode="RGBA").save(wbuf, format="WEBP", quality=86, alpha_quality=92, method=6)
+            webbing_meta = {
+                "x": wx0,
+                "y": wy0,
+                "w": wx1 - wx0,
+                "h": wy1 - wy0,
+                "bytes": len(wbuf.getvalue()),
+                "dataUri": "data:image/webp;base64," + base64.b64encode(wbuf.getvalue()).decode("ascii"),
+            }
+
+    # 4) 產出中性立體白毛 furLayer（100% 去除粉紅溢色，確保藍灰／銀虎斑／黑貓換色不偏泥濁！）
     fur_rgb = rgb.copy()
     fur_gray = 0.28 * fur_rgb[..., 0] + 0.56 * fur_rgb[..., 1] + 0.16 * fur_rgb[..., 2]
 
-    # 在純毛區域量測平均暖色偏移並將其 82% 中性化（保留極細微真實毛陰影色溫層次，同時讓任意換色 100% 準確）
     neutral_fur = np.stack([fur_gray, fur_gray, fur_gray], axis=-1)
-    # 陰影微暖（真實立體毛縫感），亮部純淨雪白
     warm_shadow_tint = (1.0 - smoothstep(135.0, 225.0, fur_gray))[..., None]
     neutral_fur[..., 0] = np.clip(neutral_fur[..., 0] + warm_shadow_tint[..., 0] * 3.2, 0.0, 255.0)
     neutral_fur[..., 1] = np.clip(neutral_fur[..., 1] + warm_shadow_tint[..., 0] * 1.2, 0.0, 255.0)
     neutral_fur[..., 2] = np.clip(neutral_fur[..., 2] - warm_shadow_tint[..., 0] * 2.2, 0.0, 255.0)
 
-    # 在肉球區與肉球外 5px 保護圈內，將所有殘留粉紅色相 100% 去飽和化並微微加深成真實毛囊窩陰影
     bean_pad_zone = ndimage.gaussian_filter(np.clip(total_bean_mask * 1.4, 0.0, 1.0), sigma=2.2)
     bean_pad_zone = np.clip(bean_pad_zone, 0.0, 1.0)
-    # 去除肉球內部的高紅度，改用柔和中性窩影亮度
     crease_lum = np.clip(fur_gray * (1.0 - 0.12 * bean_pad_zone), 0.0, 255.0)
     crease_neutral = np.stack([crease_lum, crease_lum, crease_lum], axis=-1)
 
     fur_clean = neutral_fur * (1.0 - bean_pad_zone[..., None]) + crease_neutral * bean_pad_zone[..., None]
-    # 針對高光毛絲稍微拉開對比，讓 512×512 縮圖依然毛絨絲絲分明
     fur_blur = ndimage.gaussian_filter(fur_clean, sigma=(1.2, 1.2, 0))
     fur_clean = np.clip(fur_clean + (fur_clean - fur_blur) * 0.28, 0.0, 255.0)
 
@@ -514,12 +580,11 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
     fur_rgba[..., :3] = np.round(fur_clean).astype(np.uint8)
     fur_rgba[..., 3] = np.round(np.clip(alpha, 0.0, 1.0) * 255.0).astype(np.uint8)
 
-    # 4) 產出緊湊裁切的 furOverhang 細毛壓邊遮罩（只涵蓋 5 顆肉球包圍區）
+    # 5) 產出緊湊裁切的 furOverhang 細毛壓邊遮罩
     oy, ox = np.where(fur_overhang > 0.02)
     ox0, oy0 = max(0, int(ox.min()) - 2), max(0, int(oy.min()) - 2)
     ox1, oy1 = min(w, int(ox.max()) + 3), min(h, int(oy.max()) + 3)
     oh_crop = fur_overhang[oy0:oy1, ox0:ox1]
-    # 以灰階亮度 + alpha 封存（RGB 儲存該處毛絲微對比亮度，A 儲存蓋過肉球的細毛強度）
     oh_rgba = np.zeros((oy1 - oy0, ox1 - ox0, 4), dtype=np.uint8)
     oh_lum = np.clip(fur_clean[oy0:oy1, ox0:ox1].mean(axis=-1), 0, 255).astype(np.uint8)
     oh_rgba[..., 0] = oh_lum
@@ -528,7 +593,7 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
     oh_rgba[..., 3] = np.round(np.clip(oh_crop, 0.0, 1.0) * 255.0).astype(np.uint8)
 
     oh_buf = io.BytesIO()
-    Image.fromarray(oh_rgba, mode="RGBA").save(oh_buf, format="WEBP", lossless=True, quality=90, method=6)
+    Image.fromarray(oh_rgba, mode="RGBA").save(oh_buf, format="WEBP", quality=88, alpha_quality=94, method=6)
     oh_meta = {
         "x": ox0,
         "y": oy0,
@@ -538,21 +603,22 @@ def segment_beans_and_overhang(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.n
         "dataUri": "data:image/webp;base64," + base64.b64encode(oh_buf.getvalue()).decode("ascii"),
     }
 
-    return fur_rgba, beans_meta, oh_meta, fur_overhang, total_bean_mask
+    return fur_rgba, beans_meta, oh_meta, webbing_meta, fur_overhang, total_bean_mask
 
 
 def save_debug_sheet(
+    tag: str,
     crop_512: np.ndarray,
     orig_cutout_rgba: np.ndarray,
     fur_rgba: np.ndarray,
     total_bean_mask: np.ndarray,
     fur_overhang: np.ndarray,
     beans_meta: dict,
+    webbing_meta: dict | None = None,
 ) -> Path:
     """輸出高解析去背與分層除錯接觸表，供肉眼確認深色/純白底 0 奶油暈邊與 5 豆精準分割。"""
     DEBUG_DIR.mkdir(parents=True, exist_ok=True)
     S = TARGET_SIZE
-    # 3×2 格：原圖 / 深色底 #181B22 去背 / 純白底 #FFFFFF 去背 / 200% 左＆右＆頂細毛大特寫(深色底) / 中性 furLayer(深色底) / 5 豆分割＋furOverhang＋探爪點
     sheet = Image.new("RGB", (S * 3 + 48, S * 2 + 104), (244, 240, 232))
     draw = ImageDraw.Draw(sheet)
 
@@ -566,14 +632,21 @@ def save_debug_sheet(
     p2 = paste_over((24, 27, 34), orig_cutout_rgba)
     p3 = paste_over((255, 255, 255), orig_cutout_rgba)
 
-    # Panel 4: 4 象限 200% 放大深色底細毛邊緣（左上/右上/左腰/手腕底部）
     p4 = Image.new("RGB", (S, S), (24, 27, 34))
-    crops_200 = [
-        (56, 56, 184, 184, 0, 0),       # 左上毛邊
-        (320, 56, 448, 184, 256, 0),    # 右上毛邊
-        (56, 220, 184, 348, 0, 256),    # 左側白毛邊
-        (160, 384, 288, 512, 256, 256), # 手腕底部羽化
-    ]
+    if tag == "spready":
+        crops_200 = [
+            (28, 168, 156, 296, 0, 0),       # 左外張趾毛邊
+            (360, 160, 488, 288, 256, 0),    # 右外張趾毛邊
+            (180, 64, 308, 192, 0, 256),     # 中間二趾與趾縫
+            (160, 384, 288, 512, 256, 256),  # 手腕底部羽化
+        ]
+    else:
+        crops_200 = [
+            (56, 56, 184, 184, 0, 0),
+            (320, 56, 448, 184, 256, 0),
+            (56, 220, 184, 348, 0, 256),
+            (160, 384, 288, 512, 256, 256),
+        ]
     for x0, y0, x1, y1, dx, dy in crops_200:
         sub = p2.crop((x0, y0, x1, y1)).resize((256, 256), Image.Resampling.NEAREST)
         p4.paste(sub, (dx, dy))
@@ -583,7 +656,6 @@ def save_debug_sheet(
 
     p5 = paste_over((24, 27, 34), fur_rgba)
 
-    # Panel 6: 5 豆彩色遮罩 + 青色 furOverhang + 探爪方向箭頭
     vis = (fur_rgba[..., :3].astype(np.float32) * 0.45).copy()
     colors = {
         "main": np.array([255, 110, 150]),
@@ -600,7 +672,14 @@ def save_debug_sheet(
             vis[y0:y0 + bh, x0:x0 + bw] * (1.0 - ba[..., None] * 0.72)
             + colors[name][None, None, :] * (ba[..., None] * 0.72)
         )
-    # 疊加青色 furOverhang
+    if webbing_meta:
+        w_im = Image.open(io.BytesIO(base64.b64decode(webbing_meta["dataUri"].split(",", 1)[1]))).convert("RGBA")
+        wa = np.asarray(w_im, dtype=np.float32)[..., 3] / 255.0
+        wx0, wy0, ww, wh = webbing_meta["x"], webbing_meta["y"], webbing_meta["w"], webbing_meta["h"]
+        vis[wy0:wy0 + wh, wx0:wx0 + ww] = (
+            vis[wy0:wy0 + wh, wx0:wx0 + ww] * (1.0 - wa[..., None] * 0.75)
+            + np.array([255, 95, 195])[None, None, :] * (wa[..., None] * 0.75)
+        )
     vis = vis * (1.0 - fur_overhang[..., None] * 0.75) + np.array([50, 245, 235])[None, None, :] * (fur_overhang[..., None] * 0.75)
     p6 = Image.fromarray(np.clip(vis, 0, 255).astype(np.uint8), mode="RGB")
     d6 = ImageDraw.Draw(p6)
@@ -614,45 +693,54 @@ def save_debug_sheet(
             d6.line((tx, ty, tx + math.sin(ang) * 20, ty - math.cos(ang) * 20), fill=(255, 80, 80), width=3)
 
     panels = [
-        (p1, "1. Cropped Master (512x512)", 12, 34),
+        (p1, f"1. [{tag}] Cropped Master (512x512)", 12, 34),
         (p2, "2. Cutout on Dark #181B22 (Check 0 Cream Halo)", 24 + S, 34),
         (p3, "3. Cutout on Pure White #FFFFFF", 36 + S * 2, 34),
         (p4, "4. 200% Hair-Edge Zoom on Dark #181B22", 12, 80 + S),
         (p5, "5. Neutral furLayer on Dark (Pink Neutralized)", 24 + S, 80 + S),
-        (p6, "6. 5 Bean Masks + Cyan furOverhang + Claw Vectors", 36 + S * 2, 80 + S),
+        (p6, "6. 5 Bean Masks + Magenta Webbing + Cyan Overhang + Claws", 36 + S * 2, 80 + S),
     ]
     for pim, title, px, py in panels:
         draw.text((px + 4, py - 20), title, fill=(31, 29, 36))
         sheet.paste(pim, (px, py))
 
-    out_path = DEBUG_DIR / "_cutout_debug.png"
+    out_path = DEBUG_DIR / f"_cutout_debug_{tag}.png"
     sheet.save(out_path, optimize=True)
     return out_path
 
 
-def main() -> None:
-    if not SRC_JPG.exists():
-        raise FileNotFoundError(f"找不到母圖：{SRC_JPG}")
+def process_paw_master(
+    tag: str,
+    src_jpg: Path,
+    crop_box: tuple[int, int, int, int],
+    is_spready: bool,
+) -> dict:
+    if not src_jpg.exists():
+        raise FileNotFoundError(f"找不到母圖：{src_jpg}")
 
-    print("=== Building v1.4.0 Photorealistic Paw Assets (900x900 Closed-Form Matting -> 512x512) ===")
-    im = Image.open(SRC_JPG).convert("RGB")
-    cropped = im.crop(CROP_BOX)  # 900×900
+    print(f"\n--- Processing [{tag}] ({src_jpg.name}) ---")
+    im = Image.open(src_jpg).convert("RGB")
+    cropped = im.crop(crop_box)
     img_900 = np.asarray(cropped, dtype=np.float32)
 
-    print("1/5 Fitting 2D cubic backdrop model...")
-    bg_900 = fit_cubic_background(img_900)
+    side_margin = 44 if is_spready else 96
+    side_guard = 36 if is_spready else 88
+    top_margin = 68 if is_spready else 78
+    top_guard = 60 if is_spready else 72
 
-    print("2/5 Building multi-cue hair trimap...")
-    trimap_900, _ = build_trimap(img_900, bg_900)
-    unk_count = int((trimap_900 == 0.5).sum())
-    print(f"    Unknown hair fringe pixels: {unk_count:,}")
+    print("  1/4 Fitting 2D cubic backdrop model...")
+    bg_900 = fit_cubic_background(img_900, side_margin=side_margin, top_margin=top_margin)
 
-    print("3/5 Solving Closed-Form Matting Laplacian & color decontamination...")
+    print("  2/4 Building multi-cue hair trimap...")
+    trimap_900, _ = build_trimap(img_900, bg_900, side_guard=side_guard, top_guard=top_guard)
+    print(f"      Unknown hair fringe pixels: {int((trimap_900 == 0.5).sum()):,}")
+
+    print("  3/4 Solving Closed-Form Matting Laplacian & color decontamination...")
     alpha_cf = solve_closed_form_matte(img_900 / 255.0, trimap_900)
     fg_900, alpha_900 = refine_alpha_and_decontaminate(img_900, bg_900, alpha_cf, trimap_900)
     alpha_900 = apply_wrist_bottom_feather(fg_900, alpha_900)
 
-    print("4/5 Premultiplied Lanczos downsampling to 512x512 & segmenting 5 beans + furOverhang...")
+    print("  4/4 Premultiplied Lanczos downsampling -> 512x512 & 3-layer segmentation...")
     fg_512, alpha_512 = downsample_premultiplied(fg_900, alpha_900, TARGET_SIZE)
     crop_512 = np.asarray(cropped.resize((TARGET_SIZE, TARGET_SIZE), Image.Resampling.LANCZOS), dtype=np.float32)
 
@@ -660,15 +748,16 @@ def main() -> None:
     orig_cutout_rgba[..., :3] = np.round(fg_512).astype(np.uint8)
     orig_cutout_rgba[..., 3] = np.round(alpha_512 * 255.0).astype(np.uint8)
 
-    fur_rgba, beans_meta, overhang_meta, fur_overhang_map, total_bean_mask = segment_beans_and_overhang(fg_512, alpha_512)
+    fur_rgba, beans_meta, overhang_meta, webbing_meta, fur_overhang_map, total_bean_mask = segment_beans_and_overhang(
+        fg_512, alpha_512, is_spready=is_spready
+    )
 
-    # 將 furLayer 壓成高畫質透明 WebP（quality=91, alpha_quality=96, method=6）
+    # 雙套素材採高精細 WebP（quality=90, alpha_quality=96, method=6）維持極致細毛品質並控管總 ZIP < 950 KB
     fur_buf = io.BytesIO()
-    Image.fromarray(fur_rgba, mode="RGBA").save(fur_buf, format="WEBP", quality=91, alpha_quality=96, method=6)
+    Image.fromarray(fur_rgba, mode="RGBA").save(fur_buf, format="WEBP", quality=90, alpha_quality=96, method=6)
     fur_bytes = fur_buf.getvalue()
     fur_uri = "data:image/webp;base64," + base64.b64encode(fur_bytes).decode("ascii")
 
-    # 計算貓掌有效不透明邊界
     ay, ax = np.where(alpha_512 > 0.08)
     bounds = {
         "minX": int(ax.min()),
@@ -679,38 +768,68 @@ def main() -> None:
         "cy": round(float(ay.mean()), 2),
     }
 
-    total_binary = len(fur_bytes) + overhang_meta["bytes"] + sum(b["bytes"] for b in beans_meta.values())
-    print(f"    furLayer WebP:      {len(fur_bytes) / 1024:6.1f} KB")
-    print(f"    furOverhang WebP:   {overhang_meta['bytes'] / 1024:6.1f} KB")
+    web_bytes = webbing_meta["bytes"] if webbing_meta else 0
+    total_binary = len(fur_bytes) + overhang_meta["bytes"] + web_bytes + sum(b["bytes"] for b in beans_meta.values())
+    print(f"      furLayer WebP:      {len(fur_bytes) / 1024:6.1f} KB")
+    print(f"      furOverhang WebP:   {overhang_meta['bytes'] / 1024:6.1f} KB")
+    if webbing_meta:
+        print(f"      webbing WebP:       {web_bytes / 1024:6.1f} KB")
     for k, v in beans_meta.items():
-        print(f"    bean[{k:4s}] WebP:    {v['bytes'] / 1024:6.1f} KB  (cx={v['cx']}, cy={v['cy']}, rx={v['rx']}, ry={v['ry']})")
-    print(f"    TOTAL binary assets:{total_binary / 1024:6.1f} KB (base64 JS ~{total_binary * 4 / 3 / 1024:.1f} KB)")
+        print(f"      bean[{k:4s}] WebP:    {v['bytes'] / 1024:6.1f} KB  (cx={v['cx']}, cy={v['cy']}, rx={v['rx']}, ry={v['ry']})")
+    print(f"      SUBTOTAL binary:    {total_binary / 1024:6.1f} KB")
 
-    # 5) 輸出零外部依賴 src/core/pawAssets.js（無 BOM UTF-8）
-    print("5/5 Writing src/core/pawAssets.js & debug sheet...")
-    clean_beans = {}
-    for k, v in beans_meta.items():
-        clean_beans[k] = {fk: fv for fk, fv in v.items() if fk != "bytes"}
+    dbg_path = save_debug_sheet(
+        tag, crop_512, orig_cutout_rgba, fur_rgba, total_bean_mask, fur_overhang_map, beans_meta, webbing_meta
+    )
+    print(f"      Saved debug sheet:  {dbg_path}")
+
+    clean_beans = {k: {fk: fv for fk, fv in v.items() if fk != "bytes"} for k, v in beans_meta.items()}
     clean_overhang = {fk: fv for fk, fv in overhang_meta.items() if fk != "bytes"}
+    clean_webbing = {fk: fv for fk, fv in webbing_meta.items() if fk != "bytes"} if webbing_meta else None
+
+    return {
+        "bounds": bounds,
+        "furLayerUri": fur_uri,
+        "furOverhang": clean_overhang,
+        "webbing": clean_webbing,
+        "beans": clean_beans,
+        "binaryBytes": total_binary,
+    }
+
+
+def main() -> None:
+    print("=== Building v1.5.0 Dual Photorealistic Paw Assets (Rest + Spready Toes) ===")
+    rest = process_paw_master("rest", SRC_REST_JPG, CROP_BOX_REST, is_spready=False)
+    spready = process_paw_master("spready", SRC_SPREADY_JPG, CROP_BOX_SPREADY, is_spready=True)
+
+    grand_bin = rest["binaryBytes"] + spready["binaryBytes"]
+    print(f"\nTOTAL dual binary assets: {grand_bin / 1024:.1f} KB (base64 JS ~{grand_bin * 4 / 3 / 1024:.1f} KB)")
+
+    # 輸出雙套零外部依賴 src/core/pawAssets.js（完全保留 v1.4.0 頂層匯出並新增 PAW_SPREADY_ASSETS）
+    spready_export = {
+        "bounds": spready["bounds"],
+        "furLayerUri": spready["furLayerUri"],
+        "furOverhang": spready["furOverhang"],
+        "webbing": spready["webbing"],
+        "beans": spready["beans"],
+    }
 
     js_lines = [
-        "// 管什麼：候選 B 真實高清貓肉掌去背三層離線素材包（furLayer 中性立體白毛＋5 顆獨立肉球微顆粒明暗遮罩 beanLayers＋細毛壓邊 furOverhang），100% 離線內嵌零外部請求。",
-        "// 誰呼叫：pawRecolor.js（8 花色＋自訂塗裝離屏立體換色）與 pawPad.js（肉球解剖座標與探爪基準點）。",
-        "// 關鍵數值：PAW_ASSET_SIZE = 512；由 tools/build_paw_assets.py 從 tools/assets/chubby_kitten_paw_beans.jpg 自動產生，請勿手改 Base64。",
+        "// 管什麼：候選 B 同源雙套高清貓肉掌去背三層離線素材包（閉掌 Rest ＋ 手指張開張力 Spready Toes；含中性白毛 furLayer、5 顆獨立肉球微顆粒明暗 beanLayers、細毛壓邊 furOverhang 與張開趾間粉蹼張力遮罩 webbing），100% 離線內嵌零外部請求。",
+        "// 誰呼叫：pawRecolor.js（8 花色＋自訂塗裝雙圖立體換色）、pawMeshWarp.js（雙圖對位光學變形與逐像素 3D 凹陷重打光）與 pawPad.js。",
+        "// 關鍵數值：PAW_ASSET_SIZE = 512；由 tools/build_paw_assets.py 自動產生，請勿手改 Base64。",
         "",
         f"export const PAW_ASSET_SIZE = {TARGET_SIZE};",
-        f"export const PAW_BOUNDS = {json.dumps(bounds, ensure_ascii=False)};",
-        f"export const PAW_FUR_LAYER_URI = {json.dumps(fur_uri)};",
-        f"export const PAW_FUR_OVERHANG = {json.dumps(clean_overhang, ensure_ascii=False)};",
-        f"export const PAW_BEAN_LAYERS = {json.dumps(clean_beans, ensure_ascii=False)};",
+        f"export const PAW_BOUNDS = {json.dumps(rest['bounds'], ensure_ascii=False)};",
+        f"export const PAW_FUR_LAYER_URI = {json.dumps(rest['furLayerUri'])};",
+        f"export const PAW_FUR_OVERHANG = {json.dumps(rest['furOverhang'], ensure_ascii=False)};",
+        f"export const PAW_BEAN_LAYERS = {json.dumps(rest['beans'], ensure_ascii=False)};",
+        f"export const PAW_SPREADY_ASSETS = {json.dumps(spready_export, ensure_ascii=False)};",
         "export const PAW_BEAN_ORDER = ['main', 'toe0', 'toe1', 'toe2', 'toe3'];",
         "",
     ]
     OUT_JS.write_text("\n".join(js_lines), encoding="utf-8", newline="\n")
-
-    dbg_path = save_debug_sheet(crop_512, orig_cutout_rgba, fur_rgba, total_bean_mask, fur_overhang_map, beans_meta)
-    print(f"    Saved JS module:   {OUT_JS} ({OUT_JS.stat().st_size / 1024:.1f} KB)")
-    print(f"    Saved debug sheet: {dbg_path}")
+    print(f"Saved JS module: {OUT_JS} ({OUT_JS.stat().st_size / 1024:.1f} KB)")
     print("=== Done ===")
 
 

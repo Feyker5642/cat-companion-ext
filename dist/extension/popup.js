@@ -813,10 +813,20 @@ function triggerAction(cat, action, payload = null) {
       cat.meowBubble = "♡";
       cat.meowTimer = 1.0;
     } else if (ps.mood === "squish" && prevMood !== "squish") {
-      impulseSquash(cat, 1.5, -1.4);
+      // 輕點（pressure < 0.42）僅輕動耳微眨眼；持續中深壓才轉為呼嚕 ♡ 與愛心，與重壓體感分明！
+      if (ps.pressure >= 0.42) {
+        impulseSquash(cat, 1.5, -1.4);
+        cat.meowBubble = "♡";
+        cat.meowTimer = 1.05;
+        spawnParticles(cat, cat.x, cat.y - 68, "#FF7EA4", 3, "heart");
+      } else {
+        impulseSquash(cat, 0.75, -0.65);
+        cat.blinkTimer = 0.04;
+      }
+    } else if (ps.mood === "squish" && ps.pressure >= 0.45 && cat.meowTimer <= 0.05) {
       cat.meowBubble = "♡";
-      cat.meowTimer = 1.05;
-      spawnParticles(cat, cat.x, cat.y - 68, "#FF7EA4", 3, "heart");
+      cat.meowTimer = 0.95;
+      spawnParticles(cat, cat.x, cat.y - 68, "#FF7EA4", 2, "heart");
     } else if (ps.mood !== "claw" && prevMood === "claw") {
       cat.meowTimer = 0;
     }
@@ -1312,17 +1322,19 @@ function stepCat(cat, rawDt) {
       } else if (ps.mood === "squish") {
         cat.targetYaw = baseFaceYaw + Math.sin(cat.time * 24) * 0.025 * ps.pressure;
         cat.clip = "sit";
-        // 輕微呼嚕呼吸微震＋持續淡粉愛心與極簡 ♡
+        // 輕點微呼吸；中深壓才開啟呼嚕微震＋持續淡粉愛心與極簡 ♡
         cat.sx = 1 + Math.sin(cat.time * 28) * 0.02 * ps.pressure;
         cat.sy = 1 - Math.sin(cat.time * 28) * 0.018 * ps.pressure;
-        if (cat.meowTimer < 0.2) {
-          cat.meowBubble = "♡";
-          cat.meowTimer = 0.9;
-        }
-        ps.heartTimer -= dt;
-        if (ps.heartTimer <= 0) {
-          ps.heartTimer = 0.45;
-          spawnParticles(cat, cat.x + sideSign * 6, cat.y - 66, "#FF7CA4", 2, "heart");
+        if (ps.pressure >= 0.42) {
+          if (cat.meowTimer < 0.2) {
+            cat.meowBubble = "♡";
+            cat.meowTimer = 0.9;
+          }
+          ps.heartTimer -= dt;
+          if (ps.heartTimer <= 0) {
+            ps.heartTimer = 0.45;
+            spawnParticles(cat, cat.x + sideSign * 6, cat.y - 66, "#FF7CA4", 2, "heart");
+          }
         }
       } else {
         // hover / idle：專注看著肉掌與游標方向
@@ -1577,9 +1589,16 @@ function projectPose(
       pose.earL = { x: pose.earL.x + 0.8, y: pose.earL.y - 1.2, z: pose.earL.z };
       pose.earR = { x: pose.earR.x + 0.8, y: pose.earR.y - 1.2, z: pose.earR.z };
     } else if (pawSync.mood === "squish" || pawSync.mood === "bloom") {
-      const wag = Math.sin(u * Math.PI * 4) * (pawSync.mood === "bloom" ? 5.2 : 2.6);
-      pose.tail[3] = { ...pose.tail[3], z: pose.tail[3].z + wag * 0.6 };
-      pose.tail[4] = { ...pose.tail[4], z: pose.tail[4].z + wag };
+      // 輕點（pressure < 0.42）只輕輕動耳；中深壓或開花則快樂輕擺尾尖
+      if (pawSync.mood === "squish" && (pawSync.pressure || 0) < 0.42) {
+        const twitch = Math.sin(u * Math.PI * 6) * 1.4;
+        pose.earL = { x: pose.earL.x + 0.5, y: pose.earL.y - 0.8 + twitch * 0.3, z: pose.earL.z - twitch };
+        pose.earR = { x: pose.earR.x + 0.5, y: pose.earR.y - 0.8 - twitch * 0.3, z: pose.earR.z + twitch };
+      } else {
+        const wag = Math.sin(u * Math.PI * 4) * (pawSync.mood === "bloom" ? 5.2 : 2.6 * Math.max(0.5, pawSync.pressure || 0.7));
+        pose.tail[3] = { ...pose.tail[3], z: pose.tail[3].z + wag * 0.6 };
+        pose.tail[4] = { ...pose.tail[4], z: pose.tail[4].z + wag };
+      }
     }
   }
   const yaw = yawRad + (pose.yawSpin || 0);

@@ -1,19 +1,22 @@
-// 管什麼：照片級去背透明貓肉掌軟 Q 互動引擎（14×14 純 Canvas 2D 彈性網格像素變形、8 花色＋自訂塗裝立體換色、體積守恆凹陷外鼓／揉捏／果凍回彈／肉球開花／擬真小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
-// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v14.mjs。
-// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；長按警告 1.13s–1.35s（220ms 微顫）、>1.35s 探出半透明象牙粉小貓爪；肉球開花外撐 ±17°。
+// 管什麼：照片級去背雙圖透明貓肉掌軟 Q 互動引擎（24×24 單顆肉球肌肉隔離高阻尼物理 ζ≈0.735、按壓時間→真實類比下壓深度與等比例回彈／微血管回血、逐像素 3D 表面法線凹陷重打光、雙圖對位光學變形 Spready Toes 與對位小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
+// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v15.mjs。
+// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；四段類比力度 0–130ms（輕點）/130–480ms（中壓）/480–1130ms（深壓泛白）/1.13s 微顫與 >1.35s 張指亮爪。
 
 import { resolveCoat } from "./coats.js";
-import { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BOUNDS } from "./pawAssets.js";
+import { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BOUNDS, PAW_SPREADY_ASSETS } from "./pawAssets.js";
 import { createPawAudioEngine } from "./pawAudio.js";
 import {
   applyMeshKneadImpulse,
   applyMeshReleaseImpulse,
   applyMeshSquishImpulse,
+  computeAnalogForce,
+  computeBeanIsolationMetrics,
   computeMeshMetrics,
   createPawMeshState,
   drawRealisticClaws,
   drawTactileShadingOverlay,
   drawWarpedPawMesh,
+  getInterpolatedBeanGeometry,
   sampleWarpedPoint,
   stepPawMesh,
 } from "./pawMeshWarp.js";
@@ -22,6 +25,7 @@ import {
   ensurePawAssetsLoaded,
   getBeanFeedbackStyle,
   getRecoloredPawCanvas,
+  getRecoloredSpreadyPawCanvas,
   resolvePawColorSpec,
   sampleCustomPaintColors,
 } from "./pawRecolor.js";
@@ -40,7 +44,16 @@ export const CLAW_WARN_SEC = 1.13;
 export const CLAW_OUT_SEC = 1.35;
 export const SPREADY_DEG = 17;
 
-export { arePawAssetsReady, computeMeshMetrics, ensurePawAssetsLoaded, getRecoloredPawCanvas, resolvePawColorSpec };
+export {
+  arePawAssetsReady,
+  computeAnalogForce,
+  computeBeanIsolationMetrics,
+  computeMeshMetrics,
+  ensurePawAssetsLoaded,
+  getRecoloredPawCanvas,
+  getRecoloredSpreadyPawCanvas,
+  resolvePawColorSpec,
+};
 
 // 舞台座標 (320×330) ⇄ 照片母圖座標 (512×512) 雙向對位轉換
 export function stageToPhoto(x, y, drawX = PAW_DRAW_X, drawY = PAW_DRAW_Y, drawW = PAW_DRAW_W, drawH = PAW_DRAW_H) {
@@ -165,6 +178,7 @@ function createPadEntityFromMeta(meta) {
     hover: 0,
     pressure: 0,
     targetPressure: 0,
+    peakForce: 0,
     pressLocalX: 0,
     pressLocalY: 0,
     coupledPushX: 0,
@@ -173,7 +187,7 @@ function createPadEntityFromMeta(meta) {
   };
 }
 
-// 建立 0 DOM 依賴的貓肉掌軟 Q 物理＋14×14 彈性網格狀態
+// 建立 0 DOM 依賴的貓肉掌軟 Q 物理＋24×24 單顆肌肉隔離網格狀態
 export function createPawPhysicsState() {
   const palm = createPadEntityFromMeta(PAW_BEAN_LAYERS.main);
   const toes = [
@@ -197,6 +211,7 @@ export function createPawPhysicsState() {
       inside: false,
       down: false,
       activePadId: null,
+      lastPadId: "palm",
       hoverPadId: null,
       downX: 0,
       downY: 0,
@@ -209,9 +224,14 @@ export function createPawPhysicsState() {
       toes: new Set(),
       windowTimer: 0,
     },
+    pressHoldSec: 0,
+    currentForce: 0,
+    lastPeakForce: 0,
+    palmPullBloomed: false,
     bloomTimer: 0,
     bloomAmount: 0,
     bloomVel: 0,
+    effectiveBloom: 0,
     holdPadId: null,
     holdDuration: 0,
     clawWarn: false,
@@ -244,26 +264,34 @@ function findHitPad(state, wx, wy, padMargin = 8) {
   return null;
 }
 
-// 判斷點位是否落在去背透明貓掌的有效實體毛區內（用於點擊透明空白自動收起！）
-export function isPointOnPawSilhouette(x, y) {
+// 判斷點位是否落在去背透明貓掌的有效實體毛區內（開花張指時同步涵蓋較寬外趾，點透明空氣自動收起！）
+export function isPointOnPawSilhouette(x, y, bloomAmount = 0) {
   const p = stageToPhoto(x, y);
-  if (p.x < PAW_BOUNDS.minX - 18 || p.x > PAW_BOUNDS.maxX + 18) return false;
-  if (p.y < PAW_BOUNDS.minY - 18 || p.y > PAW_BOUNDS.maxY + 8) return false;
-  // 圓潤掌頭與手腕橢圓包絡，排除四角大片透明空氣
-  const upperDx = (p.x - 256) / 192;
-  const upperDy = (p.y - 244) / 194;
+  const b = clamp(bloomAmount, 0, 1);
+  const sb = PAW_SPREADY_ASSETS.bounds;
+  const minX = lerp(PAW_BOUNDS.minX, sb.minX, b) - 18;
+  const maxX = lerp(PAW_BOUNDS.maxX, sb.maxX, b) + 18;
+  const minY = lerp(PAW_BOUNDS.minY, sb.minY, b) - 18;
+  const maxY = lerp(PAW_BOUNDS.maxY, sb.maxY, b) + 8;
+  if (p.x < minX || p.x > maxX) return false;
+  if (p.y < minY || p.y > maxY) return false;
+  const upperRx = lerp(192, 238, b);
+  const upperDx = (p.x - 256) / upperRx;
+  const upperDy = (p.y - 242) / 196;
   if (upperDx * upperDx + upperDy * upperDy <= 1.0) return true;
   const wristHalfW = 148;
   return p.y >= 244 && p.y <= 496 && Math.abs(p.x - 256) <= wristHalfW;
 }
 
-function registerToeStroke(state, toeId) {
+function registerToeStroke(state, toeId, isPressing = false) {
   if (!toeId || !toeId.startsWith("toe")) return false;
-  state.strokeTracker.windowTimer = 1.55;
+  state.strokeTracker.windowTimer = 1.65;
   state.strokeTracker.toes.add(toeId);
-  if (state.strokeTracker.toes.size >= 3) {
+  // 輕壓滑過 2 顆趾豆（或懸停輕掃 3 顆趾豆）即可順手觸發真實張開手指！
+  const threshold = isPressing ? 2 : 3;
+  if (state.strokeTracker.toes.size >= threshold) {
     state.strokeTracker.toes.clear();
-    state.bloomTimer = Math.max(state.bloomTimer, 1.9);
+    state.bloomTimer = Math.max(state.bloomTimer, 2.15);
     state.ripples.push({
       x: state.palm.cx,
       y: state.palm.cy - 20,
@@ -278,7 +306,7 @@ function registerToeStroke(state, toeId) {
   return false;
 }
 
-export function triggerSpreadyToes(state, duration = 1.95) {
+export function triggerSpreadyToes(state, duration = 2.15) {
   state.bloomTimer = Math.max(state.bloomTimer, duration);
   state.ripples.push({
     x: state.palm.cx,
@@ -291,14 +319,14 @@ export function triggerSpreadyToes(state, duration = 1.95) {
   });
 }
 
-function applyReleaseJellyImpulse(pad) {
-  pad.pressure *= 0.28;
+// 鬆手平穩記憶回彈（徹底移除 v1.4.0 瘋狂果凍反踢！）
+function applyReleaseSoftRebound(pad) {
   for (const pt of pad.points) {
-    pt.vx += -pt.nx * 78 + (Math.random() - 0.5) * 8;
-    pt.vy += -pt.ny * 78 + (Math.random() - 0.5) * 8;
+    pt.vx *= 0.30;
+    pt.vy *= 0.30;
   }
-  pad.ovx *= 1.24;
-  pad.ovy *= 1.24;
+  pad.ovx *= 0.35;
+  pad.ovy *= 0.35;
 }
 
 export function pointerDownPaw(state, x, y) {
@@ -314,11 +342,14 @@ export function pointerDownPaw(state, x, y) {
   p.velX = 0;
   p.velY = 0;
 
-  // 若點在毛掌非肉球毛皮區，仍允許輕柔捏毛；優先命中 5 顆肉球
   const hit = findHitPad(state, x, y, 8);
   p.activePadId = hit ? hit.id : null;
+  if (hit) p.lastPadId = hit.id;
   p.hoverPadId = p.activePadId;
   state.holdPadId = p.activePadId;
+  state.pressHoldSec = 0;
+  state.currentForce = hit ? computeAnalogForce(0) : 0;
+  state.palmPullBloomed = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   state.clawActive = false;
@@ -329,30 +360,37 @@ export function pointerDownPaw(state, x, y) {
     const loc = worldToPadLocal(hit, x, y);
     hit.pressLocalX = clamp(loc.x, -hit.rx * 0.85, hit.rx * 0.85);
     hit.pressLocalY = clamp(loc.y, -hit.ry * 0.85, hit.ry * 0.85);
-    hit.targetPressure = 1;
+    const initForce = computeAnalogForce(0);
+    hit.targetPressure = initForce;
+    hit.peakForce = initForce;
 
+    // 輕觸瞬間僅給微弱軟肉初接觸感，真正壓深隨按住時間漸進下沉！
     for (const pt of hit.points) {
       const dist = Math.hypot(pt.rx - hit.pressLocalX, pt.ry - hit.pressLocalY);
       const nearContact = Math.exp(-Math.pow(dist / (Math.min(hit.rx, hit.ry) * 0.62), 2));
-      const indent = nearContact * 28;
-      const sideBulge = (1 - nearContact * 0.55) * 44;
+      const indent = nearContact * 6;
+      const sideBulge = (1 - nearContact * 0.55) * 9;
       pt.vx += pt.nx * (sideBulge - indent);
       pt.vy += pt.ny * (sideBulge - indent);
     }
 
-    // 同步注入 14×14 像素級軟 Q 外鼓衝量！
-    state.mesh.pressX = pt512.x;
-    state.mesh.pressY = pt512.y;
-    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, hit.kind === "palm" ? 96 : 64, 1.0);
+    // 同步注入嚴格隔離於該顆肉球肌肉的微初觸衝量（0 全掌果凍擴散！）
+    const curGeom = getInterpolatedBeanGeometry(hit.assetId, state.effectiveBloom || 0);
+    const restMeta = PAW_BEAN_LAYERS[hit.assetId] || PAW_BEAN_LAYERS.main;
+    const restPtX = restMeta.cx + clamp(pt512.x - curGeom.cx, -curGeom.rx * 0.85, curGeom.rx * 0.85);
+    const restPtY = restMeta.cy + clamp(pt512.y - curGeom.cy, -curGeom.ry * 0.85, curGeom.ry * 0.85);
+    state.mesh.pressX = restPtX;
+    state.mesh.pressY = restPtY;
+    applyMeshSquishImpulse(state.mesh, restPtX, restPtY, hit.id, 0.28);
 
-    state.ripples.push({ x, y, r: 5, maxR: 34, life: 0.4, maxLife: 0.4, kind: "touch" });
-    if (hit.kind === "toe" && registerToeStroke(state, hit.id)) {
+    state.ripples.push({ x, y, r: 5, maxR: 28, life: 0.34, maxLife: 0.34, kind: "touch" });
+    if (hit.kind === "toe" && registerToeStroke(state, hit.id, true)) {
       events.push("bloom");
     }
     events.push("squish");
-  } else if (isPointOnPawSilhouette(x, y)) {
-    // 輕按毛皮腕部也有細膩微彈反饋
-    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 68, 0.55);
+  } else if (isPointOnPawSilhouette(x, y, state.effectiveBloom || 0)) {
+    // 輕按毛皮區僅極小局部柔感，絕不震動肉球與手腕
+    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 28, 0.22);
   }
   return events;
 }
@@ -376,7 +414,7 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
   p.hoverPadId = hit ? hit.id : null;
 
   if (hit && hit.kind === "toe" && hit.id !== prevHover) {
-    if (registerToeStroke(state, hit.id)) {
+    if (registerToeStroke(state, hit.id, p.down)) {
       events.push("bloom");
     }
   }
@@ -387,10 +425,12 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
       const oldPad = state.pads.find((pd) => pd.id === p.activePadId);
       if (oldPad) {
         oldPad.targetPressure = 0;
-        applyReleaseJellyImpulse(oldPad);
+        applyReleaseSoftRebound(oldPad);
       }
       p.activePadId = hit.id;
+      p.lastPadId = hit.id;
       state.holdPadId = hit.id;
+      state.pressHoldSec = 0;
       state.holdDuration = 0;
       state.clawWarn = false;
       if (state.clawActive) {
@@ -400,24 +440,33 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
       events.push("squish");
     }
 
+    // 順手開花手勢 2：按住大掌墊輕輕往下微拉（dy >= 16px）就像幫貓咪撐開掌心，立刻開出真實張指開花！
+    if (p.activePadId === "palm" && !state.palmPullBloomed && y - p.downY >= 16) {
+      state.palmPullBloomed = true;
+      state.holdDuration = 0;
+      triggerSpreadyToes(state, 2.25);
+      events.push("bloom");
+    }
+
     const pt512 = stageToPhoto(x, y);
     const scale512 = PAW_ASSET_SIZE / PAW_DRAW_W;
-    applyMeshKneadImpulse(state.mesh, pt512.x, pt512.y, dx * scale512, dy * scale512);
+    if (p.activePadId) {
+      applyMeshKneadImpulse(state.mesh, pt512.x, pt512.y, dx * scale512, dy * scale512, p.activePadId);
+    }
 
     const activePad = state.pads.find((pd) => pd.id === p.activePadId);
     if (activePad) {
       const loc = worldToPadLocal(activePad, x, y);
       activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.9, activePad.rx * 0.9);
       activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.9, activePad.ry * 0.9);
-      activePad.targetPressure = 1;
 
-      const shearLim = activePad.kind === "palm" ? 13.5 : 10.5;
-      activePad.ovx += clamp(dx * 16, -240, 240);
-      activePad.ovy += clamp(dy * 16, -240, 240);
+      const shearLim = activePad.kind === "palm" ? 6.5 : 4.8;
+      activePad.ovx += clamp(dx * 8.5, -110, 110);
+      activePad.ovy += clamp(dy * 8.5, -110, 110);
       activePad.ox = clamp(activePad.ox, -shearLim, shearLim);
       activePad.oy = clamp(activePad.oy, -shearLim, shearLim);
 
-      // 溫柔揉捏畫圓時放緩長按計時，不誤觸亮爪
+      // 溫柔揉捏畫圓時放緩長按亮爪計時，不誤觸亮爪
       if (moveDist > 2.2) {
         state.holdDuration = Math.max(0, state.holdDuration - safeDt * 1.45);
       }
@@ -431,8 +480,9 @@ export function pointerUpPaw(state) {
   const events = [];
   const activePad = state.pads.find((pd) => pd.id === p.activePadId);
   if (activePad) {
+    state.lastPeakForce = Math.max(activePad.peakForce, state.currentForce);
     activePad.targetPressure = 0;
-    applyReleaseJellyImpulse(activePad);
+    applyReleaseSoftRebound(activePad);
     events.push("release");
   }
   applyMeshReleaseImpulse(state.mesh);
@@ -440,6 +490,9 @@ export function pointerUpPaw(state) {
   p.down = false;
   p.activePadId = null;
   state.holdPadId = null;
+  state.pressHoldSec = 0;
+  state.currentForce = 0;
+  state.palmPullBloomed = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   if (state.clawActive) {
@@ -456,7 +509,7 @@ export function pointerLeavePaw(state) {
   return events;
 }
 
-// 步進全部肉球控制點與 14×14 彈性網格物理
+// 步進全部肉球控制點與 24×24 單顆肌肉隔離網格物理（按壓時間→類比深度＋等比例記憶回彈）
 export function stepPawPhysics(state, rawDt) {
   const dt = clamp(rawDt, 0.001, 0.033);
   state.time += dt;
@@ -471,10 +524,13 @@ export function stepPawPhysics(state, rawDt) {
     state.bloomTimer = Math.max(0, state.bloomTimer - dt);
   }
   const targetBloom = state.bloomTimer > 0 ? 1 : 0;
-  state.bloomVel += ((targetBloom - state.bloomAmount) * 145 - state.bloomVel * 13.5) * dt;
-  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.18);
+  // 平滑高阻尼開花節奏（張開有肌腱拉扯張力、收合溫和回原位不抖動）
+  state.bloomVel += ((targetBloom - state.bloomAmount) * 115 - state.bloomVel * 17.5) * dt;
+  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.06);
 
   if (state.pointer.down && state.holdPadId) {
+    state.pressHoldSec += dt;
+    state.currentForce = computeAnalogForce(state.pressHoldSec);
     state.holdDuration += dt;
     if (!state.clawWarn && state.holdDuration >= CLAW_WARN_SEC) {
       state.clawWarn = true;
@@ -482,92 +538,101 @@ export function stepPawPhysics(state, rawDt) {
     }
     if (!state.clawActive && state.holdDuration >= CLAW_OUT_SEC) {
       state.clawActive = true;
-      state.recoilVel += 88;
+      state.recoilVel += 64;
       events.push("claw_out");
     }
   } else {
+    state.pressHoldSec = 0;
+    state.currentForce = 0;
     state.holdDuration = 0;
     state.clawWarn = false;
     state.clawActive = false;
   }
 
   const targetClaw = state.clawActive ? 1 : 0;
-  state.clawVel += ((targetClaw - state.clawExtend) * 320 - state.clawVel * 20) * dt;
-  state.clawExtend = clamp(state.clawExtend + state.clawVel * dt, 0, 1.12);
+  state.clawVel += ((targetClaw - state.clawExtend) * 280 - state.clawVel * 24) * dt;
+  state.clawExtend = clamp(state.clawExtend + state.clawVel * dt, 0, 1.08);
 
-  const targetRecoil = state.clawActive ? 9.5 : 0;
-  state.recoilVel += ((targetRecoil - state.recoilY) * 190 - state.recoilVel * 16) * dt;
-  state.recoilY = clamp(state.recoilY + state.recoilVel * dt, -3, 14);
+  const targetRecoil = state.clawActive ? 7.2 : 0;
+  state.recoilVel += ((targetRecoil - state.recoilY) * 185 - state.recoilVel * 20) * dt;
+  state.recoilY = clamp(state.recoilY + state.recoilVel * dt, -2, 11);
 
-  const targetTremor = state.clawActive ? 1.1 : state.clawWarn ? 1.65 : 0;
+  const targetTremor = state.clawActive ? 0.95 : state.clawWarn ? 1.45 : 0;
   state.tremorAmp = lerp(state.tremorAmp, targetTremor, clamp(dt * 18, 0, 1));
 
-  // 更新 4 趾開花角度與位置
-  const spreadRad = (SPREADY_DEG * Math.PI) / 180;
-  const pivotX = state.palm.baseCx;
-  const pivotY = state.palm.baseCy + 6;
-  for (const toe of state.toes) {
-    const dAng = toe.spreadSign * spreadRad * toe.spreadWeight * state.bloomAmount;
-    const radialStretch = 1 + 0.095 * state.bloomAmount * (0.65 + 0.35 * toe.spreadWeight);
-    const vx = (toe.baseCx - pivotX) * radialStretch;
-    const vy = (toe.baseCy - pivotY) * radialStretch;
-    const ca = Math.cos(dAng);
-    const sa = Math.sin(dAng);
-    toe.cx = pivotX + (vx * ca - vy * sa);
-    toe.cy = pivotY + (vx * sa + vy * ca);
-    toe.angle = toe.baseAngle + dAng * 1.08;
-  }
+  // 長按亮小指甲時同步微帶真實張指張力（約 0.65 開指），讓小指甲穩穩落在張開趾尖毛鞘上！
+  const effectiveBloom = clamp(Math.max(state.bloomAmount, state.clawExtend * 0.65), 0, 1.04);
+  state.effectiveBloom = effectiveBloom;
 
-  // 跨肉球連動推擠
+  // 依真實 Rest ⇄ Spready 對位幾何同步更新 5 顆肉球命中中心與角度
+  const sRatio = PAW_DRAW_W / PAW_ASSET_SIZE;
   for (const pad of state.pads) {
+    const geom = getInterpolatedBeanGeometry(pad.assetId, effectiveBloom);
+    const stagePt = photoToStage(geom.cx, geom.cy);
+    pad.cx = stagePt.x;
+    pad.cy = stagePt.y;
+    pad.rx = geom.rx * sRatio;
+    pad.ry = geom.ry * sRatio;
+    pad.angle = geom.angle || 0;
     pad.coupledPushX = 0;
     pad.coupledPushY = 0;
     pad.coupledBulge = 0;
   }
+
+  // 精準隔離：按單顆趾豆不推擠鄰近肉球；按大掌墊僅給予 < 1.2px 極微弱自然皮面連動
   const activePad = state.pads.find((pd) => pd.id === state.pointer.activePadId);
-  if (activePad && activePad.pressure > 0.02) {
+  if (activePad && activePad.kind === "palm" && activePad.pressure > 0.05) {
     for (const other of state.pads) {
       if (other === activePad) continue;
       const dx = other.cx - activePad.cx;
       const dy = other.cy - activePad.cy;
       const dist = Math.hypot(dx, dy) || 1;
-      if (activePad.kind === "palm") {
-        const push = 4.4 * activePad.pressure;
-        other.coupledPushX += (dx / dist) * push;
-        other.coupledPushY += (dy / dist) * push;
-        other.coupledBulge += 0.065 * activePad.pressure;
-      } else if (dist < 110) {
-        const falloff = clamp(1 - dist / 110, 0, 1);
-        const push = 3.2 * falloff * activePad.pressure;
-        other.coupledPushX += (dx / dist) * push;
-        other.coupledPushY += (dy / dist) * push;
-        other.coupledBulge += 0.04 * falloff * activePad.pressure;
-      }
+      const push = 1.05 * activePad.pressure;
+      other.coupledPushX += (dx / dist) * push;
+      other.coupledPushY += (dy / dist) * push;
+      other.coupledBulge += 0.014 * activePad.pressure;
     }
   }
 
   for (const pad of state.pads) {
     const isHover = state.pointer.inside && state.pointer.hoverPadId === pad.id;
     const isPressed = state.pointer.down && state.pointer.activePadId === pad.id;
-    pad.targetPressure = isPressed ? 1 : 0;
+    const analogTarget = isPressed ? state.currentForce : 0;
+    pad.targetPressure = analogTarget;
     pad.hover = lerp(pad.hover, isHover ? 1 : 0, clamp(dt * 12, 0, 1));
-    pad.pressure = lerp(pad.pressure, pad.targetPressure, clamp(dt * (isPressed ? 20 : 36), 0, 1));
 
-    const targetOx = pad.coupledPushX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.04, -2.2, 2.2) : 0);
-    const targetOy = pad.coupledPushY + (isHover && !isPressed ? -1.6 : 0);
-    pad.ovx += ((targetOx - pad.ox) * 205 - pad.ovx * 9.2) * dt;
-    pad.ovy += ((targetOy - pad.oy) * 205 - pad.ovy * 9.2) * dt;
-    pad.ox = clamp(pad.ox + pad.ovx * dt, -15, 15);
-    pad.oy = clamp(pad.oy + pad.ovy * dt, -15, 15);
+    if (isPressed) {
+      pad.pressure = lerp(pad.pressure, analogTarget, clamp(dt * 26, 0, 1));
+      pad.peakForce = Math.max(pad.peakForce, pad.pressure, analogTarget);
+    } else {
+      const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
+      const decayRate = lerp(22.5, 7.6, depthFrac);
+      pad.pressure *= Math.exp(-dt * decayRate);
+      if (pad.pressure < 0.003) {
+        pad.pressure = 0;
+        pad.peakForce = 0;
+      }
+    }
+
+    const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
+    const springK = isPressed ? 260 : lerp(455, 178, depthFrac);
+    const dampingC = 2 * 0.735 * Math.sqrt(springK);
+    const neighborK = 24;
+
+    const heldDragX = isPressed ? clamp((state.pointer.x - state.pointer.downX) * 0.24, -4.8, 4.8) : 0;
+    const heldDragY = isPressed ? clamp((state.pointer.y - state.pointer.downY) * 0.24, -4.8, 4.8) : 0;
+    const targetOx = pad.coupledPushX + heldDragX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.025, -1.1, 1.1) : 0);
+    const targetOy = pad.coupledPushY + heldDragY + (isHover && !isPressed ? -0.8 : 0);
+    pad.ovx += ((targetOx - pad.ox) * springK - pad.ovx * dampingC) * dt;
+    pad.ovy += ((targetOy - pad.oy) * springK - pad.ovy * dampingC) * dt;
+    pad.ox = clamp(pad.ox + pad.ovx * dt, -8.5, 8.5);
+    pad.oy = clamp(pad.oy + pad.ovy * dt, -8.5, 8.5);
 
     const pts = pad.points;
     const n = pts.length;
     const minR = Math.min(pad.rx, pad.ry);
-    const hoverLift = pad.hover * (1 - pad.pressure) * 1.45;
-    const volumeExpansion = pad.pressure * (pad.kind === "palm" ? 7.6 : 4.2) + pad.coupledBulge * minR * 0.55;
-    const springK = pad.kind === "palm" ? 235 : 260;
-    const dampingC = pad.kind === "palm" ? 8.4 : 9.2;
-    const neighborK = 68;
+    const hoverLift = pad.hover * (1 - pad.pressure) * 0.75;
+    const volumeExpansion = pad.pressure * (pad.kind === "palm" ? 3.8 : 2.5) + pad.coupledBulge * minR * 0.35;
 
     for (let i = 0; i < n; i += 1) {
       const pt = pts[i];
@@ -578,10 +643,10 @@ export function stepPawPhysics(state, rawDt) {
 
       if (pad.pressure > 0.01) {
         const distToPress = Math.hypot(pt.rx - pad.pressLocalX, pt.ry - pad.pressLocalY);
-        const rimFocus = Math.exp(-Math.pow(distToPress / (minR * 0.68), 2));
+        const rimFocus = Math.exp(-Math.pow(distToPress / (minR * 0.65), 2));
         const pressRadiusNorm = clamp(Math.hypot(pad.pressLocalX / pad.rx, pad.pressLocalY / pad.ry), 0, 1);
-        const localIndent = rimFocus * (0.28 + 0.72 * pressRadiusNorm) * (pad.kind === "palm" ? 8.2 : 4.6) * pad.pressure;
-        const sideCompensate = (1 + 0.35 * (1 - rimFocus)) * volumeExpansion;
+        const localIndent = rimFocus * (0.28 + 0.72 * pressRadiusNorm) * (pad.kind === "palm" ? 4.4 : 2.8) * pad.pressure;
+        const sideCompensate = (1 + 0.28 * (1 - rimFocus)) * volumeExpansion;
         const netNormal = sideCompensate - localIndent;
         targetDx += pt.nx * netNormal;
         targetDy += pt.ny * netNormal;
@@ -598,22 +663,23 @@ export function stepPawPhysics(state, rawDt) {
 
     for (let i = 0; i < n; i += 1) {
       const pt = pts[i];
-      pt.dx = clamp(pt.dx + pt.vx * dt, -18, 18);
-      pt.dy = clamp(pt.dy + pt.vy * dt, -18, 18);
+      pt.dx = clamp(pt.dx + pt.vx * dt, -10, 10);
+      pt.dy = clamp(pt.dy + pt.vy * dt, -10, 10);
     }
   }
 
-  // 同步步進 14×14 彈性網格像素變形引擎
+  // 同步步進 24×24 單顆肌肉隔離網格（傳入精確 activePadId 與類比力度！）
   const ptr512 = stageToPhoto(state.pointer.x, state.pointer.y);
   stepPawMesh(state.mesh, dt, {
     pointerX: ptr512.x,
     pointerY: ptr512.y,
     inside: state.pointer.inside,
     down: state.pointer.down,
+    activePadId: activePad ? activePad.id : null,
     activePadKind: activePad ? activePad.kind : null,
     hoverPadId: state.pointer.hoverPadId,
-    pressure: activePad ? activePad.pressure : 0,
-    bloomAmount: state.bloomAmount,
+    pressure: activePad ? state.currentForce : 0,
+    bloomAmount: effectiveBloom,
     recoilY: state.recoilY,
     tremorAmp: state.tremorAmp,
     time: state.time,
@@ -652,6 +718,7 @@ export function stepPawPhysics(state, rawDt) {
       hoverPadId: state.pointer.hoverPadId,
       activePadId: state.pointer.activePadId,
       bloomAmount: state.bloomAmount,
+      effectiveBloom,
       clawWarn: state.clawWarn,
       clawActive: state.clawActive,
       clawExtend: state.clawExtend,
@@ -738,27 +805,34 @@ export function renderPawPadCanvas(ctx, state, width = PAW_STAGE_W, height = PAW
     ctx.restore();
   }
 
-  // 2) 取得指定花色的 512×512 照片級去背離屏貓掌並以 14×14 仿射網格即時變形繪製
-  const recolored = getRecoloredPawCanvas(appearance, paintDoc);
-  if (recolored) {
-    drawWarpedPawMesh(ctx, recolored, state.mesh, drawX, drawY, drawW, drawH);
-
+  // 2) 取得指定花色的雙套 512×512 照片級去背離屏貓掌（閉掌 Rest ＋ 真實張開 Spready）並以逐像素雙圖光學變形＋3D 法線重打光即時渲染！
+  const restCanvas = getRecoloredPawCanvas(appearance, paintDoc);
+  const spreadyCanvas = getRecoloredSpreadyPawCanvas(appearance, paintDoc);
+  if (restCanvas) {
     const spec = resolvePawColorSpec(appearance, paintDoc);
-    const activePad = state.pads.find((pd) => pd.id === state.pointer.activePadId);
+    const activePad = state.pads.find((pd) => pd.id === (state.pointer.activePadId || state.pointer.lastPadId));
     const beanKey = activePad
       ? (activePad.kind === "palm" ? spec.main : spec.toes[activePad.index] || spec.main)
       : spec.main;
     const beanStyle = getBeanFeedbackStyle(beanKey);
+    const effectiveBloom = state.effectiveBloom != null
+      ? state.effectiveBloom
+      : clamp(Math.max(state.bloomAmount || 0, (state.clawExtend || 0) * 0.65), 0, 1);
 
-    // 指腹壓陷暗窩陰影＋壓緣暖紅次表面透光＋游標懸停迎觸微光
-    drawTactileShadingOverlay(ctx, state.mesh, drawX, drawY, drawW, drawH, beanStyle, activePad?.kind || "palm");
+    drawWarpedPawMesh(ctx, restCanvas, state.mesh, drawX, drawY, drawW, drawH, {
+      spreadyCanvas,
+      bloomAmount: effectiveBloom,
+      beanStyle,
+    });
 
-    // 長按 >1.35s 從 4 趾毛縫平滑探出半透明象牙粉光澤微彎小貓爪尖！
+    // 極克制懸停微光＋按住往下壓時幾乎無形的向內微縮深度焦點（嚴禁進度條或文字！）
+    drawTactileShadingOverlay(ctx, state.mesh, drawX, drawY, drawW, drawH);
+
+    // 長按 >1.35s 從真實張開的 4 趾毛鞘精準平滑探出半透明象牙粉微彎小貓爪尖！
     if (state.clawExtend > 0.02) {
-      drawRealisticClaws(ctx, state.mesh, drawX, drawY, drawW, drawH, state.clawExtend, state.bloomAmount);
+      drawRealisticClaws(ctx, state.mesh, drawX, drawY, drawW, drawH, state.clawExtend, effectiveBloom);
     }
   } else {
-    // 若極罕見首次未解碼完，立刻觸發背景解碼
     ensurePawAssetsLoaded().catch(() => {});
   }
 
@@ -1031,6 +1105,13 @@ function makeStageSvg(kind) {
   if (kind === "close") {
     add("M6 6l8 8");
     add("M14 6l-8 8");
+  } else if (kind === "bloom") {
+    // 極簡肉球張指開花線條圖示（零文字）
+    add("M7.3 13.6c0-1.6 1.2-2.7 2.7-2.7s2.7 1.1 2.7 2.7c0 1.2-.9 1.9-1.9 1.7c-.5-.1-1.1-.1-1.6 0c-1 .2-1.9-.5-1.9-1.7z");
+    add("M4.2 8.8L5.8 10.2");
+    add("M7.6 5.2L8.4 7.5");
+    add("M12.4 5.2L11.6 7.5");
+    add("M15.8 8.8L14.2 10.2");
   } else if (kind === "sound_on") {
     add("M4.2 8.2h2.8l3.5-3v9.6l-3.5-3H4.2z");
     add("M13.3 7.5a3.5 3.5 0 0 1 0 5");
@@ -1193,6 +1274,24 @@ export function createPawPadStage({
       const tools = document.createElement("div");
       tools.className = "paw-tools";
 
+      const bloomBtn = document.createElement("button");
+      bloomBtn.type = "button";
+      bloomBtn.className = "paw-ico-btn";
+      bloomBtn.dataset.pawAction = "bloom";
+      bloomBtn.setAttribute("aria-label", "肉球開花");
+      bloomBtn.title = "肉球開花";
+      bloomBtn.appendChild(makeStageSvg("bloom"));
+      bloomBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!state) return;
+        if (state.bloomTimer > 0.25) {
+          state.bloomTimer = 0;
+        } else {
+          triggerSpreadyToes(state, 2.4);
+          audio.playBloom();
+        }
+      });
+
       soundBtn = document.createElement("button");
       soundBtn.type = "button";
       soundBtn.className = "paw-ico-btn";
@@ -1217,7 +1316,7 @@ export function createPawPadStage({
         closeStage(true);
       });
 
-      tools.append(soundBtn, closeBtn);
+      tools.append(bloomBtn, soundBtn, closeBtn);
       wrap.append(canvas, tools);
       shadow.appendChild(wrap);
 
@@ -1228,7 +1327,7 @@ export function createPawPadStage({
         if (e.button !== 0 || !state) return;
         const pt = toCanvasLocal(e);
         // 點到畫布外圍純透明空白處立即優雅收起，真正零方框感！
-        if (!isPointOnPawSilhouette(pt.x, pt.y) && !findHitPad(state, pt.x, pt.y, 10)) {
+        if (!isPointOnPawSilhouette(pt.x, pt.y, state.effectiveBloom || 0) && !findHitPad(state, pt.x, pt.y, 10)) {
           closeStage(true);
           return;
         }
@@ -1244,7 +1343,7 @@ export function createPawPadStage({
       canvas.addEventListener("pointermove", (e) => {
         if (!state) return;
         const pt = toCanvasLocal(e);
-        const over = isPointOnPawSilhouette(pt.x, pt.y) || Boolean(findHitPad(state, pt.x, pt.y, 10));
+        const over = isPointOnPawSilhouette(pt.x, pt.y, state.effectiveBloom || 0) || Boolean(findHitPad(state, pt.x, pt.y, 10));
         canvas.classList.toggle("is-over-paw", over);
         handleEvents(pointerMovePaw(state, pt.x, pt.y, 0.016));
       });
