@@ -1,4 +1,4 @@
-# 貓咪桌寵伴侶（cat-companion-ext v1.1.0）商店上架與提審指南
+# 貓咪桌寵伴侶（cat-companion-ext v1.2.0）商店上架與提審指南
 
 本指南整理 **Microsoft Edge Add-ons（免費 $0，支援不公開連結給家人一鍵安裝）** 與 **Chrome Web Store（支援 Unlisted 不公開連結）** 提審所需全部照貼欄位、隱私權核對答案與素材對照表，照貼即可 3 分鐘送審。
 
@@ -8,7 +8,7 @@
 
 | 商店欄位 | 本專案對應檔案 | 像素規格 | 備註 |
 | --- | --- | --- | --- |
-| 擴充套件封裝包（Package） | `dist/cat-companion-ext-v1.1.0.zip` | ZIP（根目錄含 `manifest.json`） | Manifest V3，權限僅 `storage` |
+| 擴充套件封裝包（Package） | `dist/cat-companion-ext-v1.2.0.zip` | ZIP（根目錄含 `manifest.json`） | Manifest V3，權限僅 `storage` |
 | Edge Add-ons Logo | `store_assets/edge_logo_300x300.png` | `300 × 300` PNG | Edge 後台「商店標誌」必填 |
 | Chrome Web Store 圖示 | `store_assets/chrome_icon_128x128.png` | `128 × 128` PNG | 與擴充內建圖示一致 |
 | 小型宣傳磚（Small Promo Tile） | `store_assets/promo_small_440x280.png` | `440 × 280` PNG | Chrome 必填／Edge 選填宣傳磚 |
@@ -57,7 +57,7 @@
 • 8 款真實斑紋花色：藍灰傑利、橘白虎斑、三花貓、賓士貓、美短銀虎斑、暹羅重點色、宇宙黑貓、奶油白貓。
 • 體型與毛長自由配：一鍵切換「標準腿／短腿曼赤肯」，搭配 5 款毛長與質感（柔順短毛、毛茸茸、蓬鬆長毛、星塵亮粉、手作毛線）、6 款球面平衡眼型、3 款耳型與 5 款可愛配件。
 • 左 2D 四視圖 ＋ 右 360° 塗裝工作室：支援正面／左面／右面／背面 2D 畫布繪製，毛絨筆、噴槍、色塊、虎斑紋、印章、油漆桶與對稱鏡像齊全，畫完即時 360° 旋轉預覽並套用到全部網頁。
-• 6 套待機小劇場與互動玩具：自動輪播理毛、打哈欠、貓咪麵包、伸懶腰、盯空氣與翻肚睡姿；可從工具列丟出紙箱、星塵蝴蝶或毛線球，或直接嚕頭看牠呼嚕冒愛心。
+• 6 套待機小劇場、互動玩具與右鍵伸爪選單：自動輪播理毛、打哈欠、貓咪麵包、伸懶腰、盯空氣與翻肚睡姿；可從工具列或右鍵點貓／Alt+右鍵喚出伸爪互動選單丟紙箱、星塵蝴蝶、毛線球、翻肚撒嬌與快換花色，預設空白處絕不搶工作右鍵。
 • 工作與隱私友善：完全零連網請求、零追蹤器，僅申請最小化 storage 本機儲存權限；預設於 Google Meet、Microsoft Teams、Zoom、Webex 視訊會議自動隱身，任何頁面可按 Alt+Shift+C 一秒切換顯示。
 ```
 
@@ -71,7 +71,7 @@ Key Features:
 • 8 Built-in Realistic Coats: Jerry Blue, Ginger Tabby, Calico, Tuxedo, Silver Tabby, Siamese, Cosmic Black, and Cream White.
 • Munchkin & Fur Styles: Toggle between Standard and short-legged Munchkin proportions, 5 fur/material styles (Short Fur, Fluffy, Long Fur, Stardust, Hand-Knit), 6 angle-balanced eye styles, 3 ear shapes, and 5 accessories.
 • 4-View 2D-to-360 Paint Studio: Paint directly on front, left, right, and back 2D views with plush brush, airbrush, solid, tabby stripes, stamps, fill bucket, symmetry mirror, and 30-step undo/redo—synced live to a 360° turntable preview.
-• Playful Companion & Toys: Watch 6 idle animations (grooming, yawning, loafing, stretching, staring, belly-up nap), pet your cat for purrs and hearts, or toss a cardboard box, stardust butterfly, or yarn ball onto any tab.
+• Playful Companion, Toys & Paw Context Menu: Watch 6 idle animations, pet your cat for purrs and hearts, or right-click the cat (or Alt+Right-click, keeping normal page right-click intact) to watch it run over and poke menu items to toss toys, roll over, or swap coats.
 • Privacy-First & Work-Friendly: Zero network requests, zero external CDNs, zero trackers, and minimal "storage" permission only. Automatically hides on Google Meet, Microsoft Teams, Zoom, and Webex, with an instant Alt+Shift+C hotkey anytime.
 ```
 
@@ -103,7 +103,7 @@ Key Features:
 ### 方案 A：Microsoft Edge Add-ons（免費 $0，推薦傳不公開連結給家人 1 鍵安裝）
 
 1. **登入開發者中心**：前往 [Microsoft Partner Center — Edge Add-ons](https://partner.microsoft.com/dashboard/microsoftedge/)，以個人 Microsoft 帳號免費註冊開發者（$0 免註冊費）。
-2. **建立新擴充套件**：點 **Create new extension**，上傳 `dist/cat-companion-ext-v1.1.0.zip`（系統會自動讀取 `manifest.json` 的 `v1.1.0` 與權限 `storage`）。
+2. **建立新擴充套件**：點 **Create new extension**，上傳 `dist/cat-companion-ext-v1.2.0.zip`（系統會自動讀取 `manifest.json` 的 `v1.2.0` 與權限 `storage`）。
 3. **設定可見度（Availability）**：
    - 若只想傳給家人與朋友 1 鍵安裝：可見度選 **Hidden（隱藏／不公開連結）**，不會出現在公開搜尋，但拿到網址的人都能直接按「取得」1 鍵安裝並自動接收後續更新！
    - 若想公開上架給所有人：選 **Public**。
@@ -116,7 +116,7 @@ Key Features:
 ### 方案 B：Chrome Web Store（一次性開發者費 $5，支援 Unlisted 不公開連結）
 
 1. **登入開發者後台**：前往 [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole)（首次註冊需繳一次性的 US$5 開發者費用）。
-2. **上傳封裝包**：點 **New Item**，上傳 `dist/cat-companion-ext-v1.1.0.zip`。
+2. **上傳封裝包**：點 **New Item**，上傳 `dist/cat-companion-ext-v1.2.0.zip`。
 3. **Store Listing 分頁**：
    - 照貼繁中或英文詳細說明、分類選 **Entertainment / Fun**。
    - 上傳 `store_assets/chrome_icon_128x128.png`（`128×128`）、`store_assets/promo_small_440x280.png`（`440×280`）與 4 張 `store_assets/screenshot_*_1280x800.png`（`1280×800`）。

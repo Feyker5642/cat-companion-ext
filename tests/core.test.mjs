@@ -45,15 +45,19 @@ import {
   parseColorToRgba,
 } from "../src/core/paintSystem.js";
 import { MATERIALS, MATERIAL_IDS, MATERIAL_LIST, getTailFurScale, isValidMaterial, normalizeMaterial } from "../src/core/materials.js";
-import { computeBalancedEyeGeometry, drawCosmicCat, isCatInsideBoxLayer, renderStage } from "../src/core/renderer.js";
+import { computeAccessoryMetrics, computeBalancedEyeGeometry, drawCosmicCat, isCatInsideBoxLayer, renderStage } from "../src/core/renderer.js";
 import {
+  CONTEXT_MENU_MODES,
+  DEFAULT_CONTEXT_MENU_MODE,
   DEFAULT_HIDDEN_DOMAINS,
   SCALE_MAX,
   SCALE_MIN,
   clampCompanionScale,
   createCompanionOverlay,
   extractHostname,
+  normalizeContextMenuMode,
   shouldAutoHideForHost,
+  shouldTriggerContextMenu,
 } from "../src/core/companionRuntime.js";
 
 let passed = 0;
@@ -597,6 +601,66 @@ test("視訊會議網域（Google Meet / Teams / Zoom / Webex）自動隱身回 
   assert.equal(typeof renderStage, "function");
   assert.equal(isCatInsideBoxLayer({ box: null }), false);
   assert.equal(isCatInsideBoxLayer({ inBox: true, box: { phase: "inside" } }), true);
+});
+
+console.log("\n=== [6] v1.2.0 全配件防遮臉／防撞耳尖幾何約束與右鍵伸爪選單守衛 ===");
+
+test("領結與圍巾在正面／45°／正側面（標準＋曼赤肯）皆位於下巴下方絕不碰鼻嘴，光環高於 tall 耳尖與 long_fur 毛尖", () => {
+  const yaws = [Math.PI * 0.5, Math.PI * 0.25, 0];
+  for (const bodyType of BODY_TYPES) {
+    for (const yaw of yaws) {
+      const proj = projectPose("idle", 0.18, yaw, 200, 220, 1.8, 1, 1, 0, bodyType);
+      const mClassic = computeAccessoryMetrics(proj, { earStyle: "classic", material: "short_fur" });
+      assert.ok(
+        mClassic.bowClearanceFromMouth >= 3.0 * proj.scale,
+        `${bodyType}@yaw=${yaw.toFixed(2)} 領結上緣應遠離嘴鼻 (>=3*s)，實得 ${(mClassic.bowClearanceFromMouth / proj.scale).toFixed(2)}*s`,
+      );
+      assert.ok(
+        mClassic.scarfClearanceFromMouth >= 3.0 * proj.scale,
+        `${bodyType}@yaw=${yaw.toFixed(2)} 圍巾上緣應遠離嘴鼻 (>=3*s)，實得 ${(mClassic.scarfClearanceFromMouth / proj.scale).toFixed(2)}*s`,
+      );
+
+      for (const earStyle of EAR_STYLES) {
+        for (const material of ["short_fur", "fluffy", "long_fur"]) {
+          const mh = computeAccessoryMetrics(proj, { earStyle, material });
+          assert.ok(
+            mh.haloClearanceFromEarTip >= 7.0 * proj.scale,
+            `${bodyType}/${earStyle}/${material} 土星環應穩懸於耳尖與毛尖上方 (>=7*s)，實得 ${(mh.haloClearanceFromEarTip / proj.scale).toFixed(2)}*s`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("右鍵伸爪選單觸發規則：擴充預設點貓或 Alt+右鍵絕不搶空白處右鍵，網頁版支援全頁並保留 Shift+右鍵與輸入區", () => {
+  assert.deepEqual(CONTEXT_MENU_MODES, ["cat_or_alt", "page"]);
+  assert.equal(DEFAULT_CONTEXT_MENU_MODE, "cat_or_alt");
+  assert.equal(normalizeContextMenuMode("page"), "page");
+  assert.equal(normalizeContextMenuMode("unknown"), "cat_or_alt");
+
+  // 擴充預設 cat_or_alt：空白處右鍵絕不劫持！
+  assert.equal(shouldTriggerContextMenu({ mode: "cat_or_alt", hitTarget: false, altKey: false }), false);
+  // 點貓／紙箱／毛線球開啟
+  assert.equal(shouldTriggerContextMenu({ mode: "cat_or_alt", hitTarget: true, altKey: false }), true);
+  // Alt + 右鍵開啟
+  assert.equal(shouldTriggerContextMenu({ mode: "cat_or_alt", hitTarget: false, altKey: true }), true);
+  // Shift + 右鍵永遠讓給原生選單
+  assert.equal(shouldTriggerContextMenu({ mode: "cat_or_alt", hitTarget: true, shiftKey: true }), false);
+  // 輸入框或塗色畫布內永遠跳過
+  assert.equal(shouldTriggerContextMenu({ mode: "cat_or_alt", hitTarget: true, isEditable: true }), false);
+
+  // 網頁版 page 模式：空白處開啟、Shift+右鍵原生、輸入框/畫布跳過
+  assert.equal(shouldTriggerContextMenu({ mode: "page", hitTarget: false, shiftKey: false, isEditable: false }), true);
+  assert.equal(shouldTriggerContextMenu({ mode: "page", hitTarget: false, shiftKey: true, isEditable: false }), false);
+  assert.equal(shouldTriggerContextMenu({ mode: "page", hitTarget: true, shiftKey: false, isEditable: true }), false);
+
+  // overlay API 支援動態切換 contextMenuMode
+  const overlay = createCompanionOverlay({ contextMenuMode: "cat_or_alt" });
+  assert.equal(overlay.getStatus().contextMenuMode, "cat_or_alt");
+  overlay.setContextMenuMode("page");
+  assert.equal(overlay.getStatus().contextMenuMode, "page");
+  assert.equal(overlay.getStatus().menuOpen, false);
 });
 
 console.log(`\n結果：${passed} 通過，${failed} 失敗\n`);

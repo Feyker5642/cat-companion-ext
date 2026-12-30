@@ -41,15 +41,32 @@ async function initWebShowcase() {
     }
   };
 
+  let studio = null;
+
   const initialDoc = await hydrateOverlayPaint(state);
   const overlay = createCompanionOverlay({
     appearance: state.appearance,
     paintDoc: initialDoc,
     enabled: true,
     autoHideOnMeeting: false,
+    contextMenuMode: "page",
     enableHotkeys: true,
     onToggleEnabled: (nextEnabled) => {
       syncToggleBtn(nextEnabled);
+    },
+    onAppearanceChange: async ({ appearance: nextApp, clearPaint }) => {
+      const patch = { appearance: nextApp };
+      if (clearPaint) {
+        patch.activeSlotId = null;
+        patch.paintData = null;
+      }
+      state = await saveState(patch);
+      await applyStateToOverlay(state);
+      if (studio) await studio.syncFromState(state);
+      syncHeroControls();
+    },
+    onOpenStudio: () => {
+      studioSection?.scrollIntoView({ behavior: "smooth", block: "start" });
     },
   });
   overlay.mount();
@@ -72,7 +89,7 @@ async function initWebShowcase() {
   });
 
   // 內嵌完整 3 欄塗裝工作室
-  const studio = await mountStudio(studioRoot, {
+  studio = await mountStudio(studioRoot, {
     mode: "web",
     onApplied: async (nextState) => {
       state = nextState;

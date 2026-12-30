@@ -888,8 +888,99 @@ export function drawFurSilhouetteAttachments(
   }
 }
 
+// 計算 Hex 色票相對亮度（用於決定深毛時改以淺柔毛流高光勾勒側面 3 字毛線條）
+function hexLuminance(hex) {
+  if (typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return 0.5;
+  const n = Number.parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+// 側面與 3/4 側面臉頰「比例協調 3 字毛絨線條」：以繪本舒展雙瓣順毛弧呼應正面外緣 3 字腮毛，遠離嘴吻與眼眶、絕不像生硬印刷字體
+function drawSideCheekThreeLine(sctx, { L, proj, coat, headFrame, s, amt, isLong }) {
+  if (!headFrame) return;
+  const yaw = proj.yaw || 0;
+  const facing = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const absF = Math.abs(facing);
+
+  // 僅於 3/4 側與正側面優雅浮現；正面（外緣已是 3 字輪廓）與背面平滑淡出歸零
+  const sideVis = smoothstep(0.34, 0.78, absF);
+  const notBack = smoothstep(-0.4, -0.02, sinY);
+  const vis = sideVis * notBack;
+  if (vis <= 0.04) return;
+
+  const dir = facing >= 0 ? 1 : -1;
+  const frontness = Math.max(0, sinY); // 正側 0° = 0，3/4 側 45° ≈ 0.707
+
+  // 坐落於耳下至下腮頸側黃金位置：正側面位於側臉頰後下方、3/4 側退至近眼後方耳下，絕不撞眼亦絕不浮在臉正中
+  const anchorX = dir * (-3.4 - frontness * 5.0) * s;
+  const anchorY = (6.5 - frontness * 0.65) * s;
+  const sizeMul = (isLong ? 1.2 : 1.06) * (0.86 + 0.14 * amt) * (1 - frontness * 0.15);
+  const hSpan = 4.65 * s * sizeMul;
+  const wTop = 3.15 * s * sizeMul;
+  const wBot = 2.75 * s * sizeMul;
+  const tilt = dir * (isLong ? 0.38 : 0.28);
+
+  const furLum = hexLuminance(coat?.fur);
+  const isDarkFur = furLum < 0.2;
+  const isVeryLightFur = furLum > 0.88;
+  const mainStroke = isDarkFur ? (coat?.furRim || "#7B8CA8") : (coat?.innerStroke || "#323D54");
+  const baseAlpha = isDarkFur ? 0.52 : isVeryLightFur ? 0.38 : 0.54;
+  const mainAlpha = baseAlpha * vis * (0.6 + 0.4 * amt);
+  const glowAlpha = (isDarkFur ? 0.14 : isVeryLightFur ? 0.2 : 0.34) * vis * (0.55 + 0.45 * amt);
+
+  // 局部座標：+X 朝後腦（順毛方向）、+Y 朝下巴；舒展微斜的雙瓣手繪腮毛弧（外展舒展波浪瓣、順腮滑落不收成封閉印刷 3）
+  const traceCheekFluffArc = (ctx, ox = 0, oy = 0) => {
+    ctx.beginPath();
+    ctx.moveTo(ox - 0.55 * s * sizeMul, oy - hSpan * 0.98);
+    ctx.quadraticCurveTo(ox + wTop * 0.92, oy - hSpan * 0.62, ox + wTop * 0.96, oy - hSpan * 0.22);
+    ctx.quadraticCurveTo(ox + wTop * 0.42, oy - hSpan * 0.02, ox + 0.05 * s * sizeMul, oy + hSpan * 0.04);
+    ctx.quadraticCurveTo(ox + wBot * 0.92, oy + hSpan * 0.28, ox + wBot * 0.64, oy + hSpan * 0.68);
+    ctx.quadraticCurveTo(ox + wBot * 0.22, oy + hSpan * 0.96, ox - 0.72 * s * sizeMul, oy + hSpan * 1.06);
+  };
+
+  sctx.save();
+  sctx.translate(L.head.x, L.head.y);
+  sctx.rotate(headFrame.rollAngle);
+  sctx.translate(anchorX, anchorY);
+  sctx.rotate(tilt);
+  // 局部 +X 永遠指向後腦順毛流向（朝左看呈開闊「3」瓣弧，朝右看鏡像對稱）
+  sctx.scale(-dir, 1);
+  sctx.lineCap = "round";
+  sctx.lineJoin = "round";
+
+  // 1) 內側柔和絨毛光暈面，賦予軟綿毛簇厚度感
+  sctx.globalAlpha = glowAlpha;
+  sctx.strokeStyle = "#FFFDF8";
+  sctx.lineWidth = 2.2 * s;
+  traceCheekFluffArc(sctx, -0.9 * s, -0.2 * s);
+  sctx.stroke();
+
+  // 2) 克制耐看的手繪 3 字雙瓣毛絨線（線寬 1.08*s 略細於主輪廓，融為一體不搶五官）
+  sctx.globalAlpha = mainAlpha;
+  sctx.strokeStyle = mainStroke;
+  sctx.lineWidth = 1.08 * s;
+  traceCheekFluffArc(sctx, 0, 0);
+  sctx.stroke();
+
+  // 3) 蓬鬆長毛額外補一撇輕柔垂墜細絲，強調布偶長頰毛層次
+  if (isLong) {
+    sctx.globalAlpha = mainAlpha * 0.52;
+    sctx.lineWidth = 0.88 * s;
+    sctx.beginPath();
+    sctx.moveTo(wBot * 0.42, hSpan * 0.72);
+    sctx.quadraticCurveTo(wBot * 0.65, hSpan * 1.24, -0.45 * s * sizeMul, hSpan * 1.56);
+    sctx.stroke();
+  }
+
+  sctx.restore();
+}
+
 // 內部質感紋理疊層：在離屏剪影 `sctx` 內以 `source-atop` 繪製高雅清透順毛柔絲（絕不溢出剪影外）
-export function applyMaterialOverlay(sctx, { materialId = DEFAULT_MATERIAL_ID, strength = null, L, proj, coat = null, size = 320, time = 0 } = {}) {
+export function applyMaterialOverlay(sctx, { materialId = DEFAULT_MATERIAL_ID, strength = null, L, proj, coat = null, headFrame = null, size = 320, time = 0 } = {}) {
   if (!sctx || !L || !proj) return;
   const { id, strength: amt } = normalizeMaterial(materialId, strength);
   if (amt <= 0.01) return;
@@ -1024,7 +1115,10 @@ export function applyMaterialOverlay(sctx, { materialId = DEFAULT_MATERIAL_ID, s
       );
     }
 
-    // 6) 羊毛氈柔暖天鵝絨頂光暈
+    // 6) 側面與 3/4 側面臉頰「3 字毛絨線條」（比例克制、順毛手繪感）
+    drawSideCheekThreeLine(sctx, { L, proj, coat, headFrame, s, amt, isLong: false });
+
+    // 7) 羊毛氈柔暖天鵝絨頂光暈
     const warmHalo = sctx.createRadialGradient(L.head.x - 2 * s, L.head.y - 8 * s, 4 * s, L.spine.x, L.spine.y, 56 * s);
     warmHalo.addColorStop(0, `rgba(255, 252, 245, ${(0.2 * amt).toFixed(3)})`);
     warmHalo.addColorStop(1, "rgba(255, 252, 245, 0)");
@@ -1186,6 +1280,9 @@ export function applyMaterialOverlay(sctx, { materialId = DEFAULT_MATERIAL_ID, s
         { lightColor: `rgba(255, 253, 248, ${(0.22 * amt).toFixed(3)})`, shadowColor: shadowSilk, width: silkW * 0.9, shadowShiftX: 0.35 * s, shadowShiftY: 0.7 * s },
       );
     }
+
+    // 6) 側面與 3/4 側面臉頰「3 字垂墜長毛線條」
+    drawSideCheekThreeLine(sctx, { L, proj, coat, headFrame, s, amt, isLong: true });
 
     sctx.restore();
     return;

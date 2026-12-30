@@ -64,12 +64,20 @@
         </div>
       </section>
 
-      <section class="pop-section" aria-label="頁面互動玩具">
+      <section class="pop-section" aria-label="頁面互動玩具與右鍵選單">
         <div class="pop-label-row">
           <span class="pop-label">丟玩具到目前分頁</span>
           <span id="pop-toy-feedback" class="pop-muted"></span>
         </div>
         <div id="pop-toy-row" class="pop-toy-row"></div>
+        <div class="pop-label-row pop-label-row--ctx">
+          <span class="pop-label">右鍵互動選單</span>
+          <span id="pop-ctx-hint" class="pop-muted">不搶工作右鍵</span>
+        </div>
+        <div class="pop-seg pop-seg--ctx" role="group" aria-label="右鍵伸爪選單觸發模式">
+          <button type="button" class="pop-seg-btn" data-ctx-mode="cat_or_alt">點貓 / Alt+右鍵</button>
+          <button type="button" class="pop-seg-btn" data-ctx-mode="page">全網頁右鍵</button>
+        </div>
       </section>
 
       <section class="pop-section pop-cta-sec">

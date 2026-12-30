@@ -143,8 +143,13 @@ summary:focus-visible {
   margin-bottom: 5px;
 }
 
-.pop-label-row--eye {
+.pop-label-row--eye,
+.pop-label-row--ctx {
   margin-top: 10px;
+}
+
+.pop-seg--ctx {
+  grid-template-columns: 1.25fr 1fr;
 }
 
 .pop-slider-row {

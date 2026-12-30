@@ -210,19 +210,19 @@ export function triggerAction(cat, action, payload = null) {
     const tx = clamp(payload.x, 58, cat.w - 58);
     const ty = clamp(payload.y, 96, cat.h - 24);
     const dist = Math.hypot(tx - cat.x, ty - cat.y);
-    cat.menuTarget = { x: tx, y: ty, menuX: payload.menuX ?? tx, menuY: payload.menuY ?? ty, label: payload.label || "點這個？" };
-    if (dist <= 46) {
+    cat.menuTarget = { x: tx, y: ty, menuX: payload.menuX ?? tx, menuY: payload.menuY ?? ty, label: payload.label || "選哪個？✦" };
+    if (dist <= 28) {
       cat.targetYaw = Math.atan2(cat.menuTarget.menuY - (cat.y - 26), cat.menuTarget.menuX - cat.x);
       cat.clip = cat.menuTarget.menuX >= cat.x ? "rightPaw" : "leftPaw";
       cat.lockTimer = 0.58;
       cat.meowBubble = cat.menuTarget.label;
-      cat.meowTimer = 1.25;
+      cat.meowTimer = 1.35;
       spawnParticles(cat, (cat.x + cat.menuTarget.menuX) * 0.5, cat.y - 34, "#FFF038", 5, "star");
     } else {
       cat.lockTimer = 0;
       cat.clip = "run";
       cat.meowBubble = cat.menuTarget.label;
-      cat.meowTimer = 1.25;
+      cat.meowTimer = 1.35;
     }
     return;
   }
@@ -697,9 +697,10 @@ export function stepCat(cat, rawDt) {
       if (dist > stopRadius) {
         const fast = goal.kind !== "home" && (dist > 140 || goal.kind === "yarn" || goal.kind === "menu" || goal.kind === "butterfly" || goal.kind === "box");
         const speedMul = cat.bodyType === "munchkin" ? 0.92 : 1;
-        const maxSpd = (fast ? 290 : 118) * speedMul;
-        cat.vx = lerp(cat.vx, (dx / dist) * maxSpd, clamp(dt * 9.5, 0, 1));
-        cat.vy = lerp(cat.vy, (dy / dist) * maxSpd, clamp(dt * 9.5, 0, 1));
+        const baseMax = goal.kind === "menu" ? 640 : fast ? 290 : 118;
+        const maxSpd = baseMax * speedMul;
+        cat.vx = lerp(cat.vx, (dx / dist) * maxSpd, clamp(dt * (goal.kind === "menu" ? 16 : 9.5), 0, 1));
+        cat.vy = lerp(cat.vy, (dy / dist) * maxSpd, clamp(dt * (goal.kind === "menu" ? 16 : 9.5), 0, 1));
         cat.x = clamp(cat.x + cat.vx * dt, 56, cat.w - 56);
         cat.y = clamp(cat.y + cat.vy * dt, 92, cat.h - 24);
         cat.targetYaw = Math.atan2(dy, dx);

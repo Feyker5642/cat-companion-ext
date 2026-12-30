@@ -3,7 +3,7 @@
 零外部依賴、純離線 Canvas 2D 的 18 骨瀏覽器活貓伴侶擴充功能（Chrome / Edge Manifest V3）與免安裝網頁塗裝工坊。預設主角為藍灰短腿曼赤肯「傑利」，可自由切換 8 款真實斑紋花色、標準腿／曼赤肯短腿體型、5 種毛質紋理，並在專業四視圖 2D 塗裝工作室親手畫出專屬貓咪。
 
 - **線上免安裝試玩（GitHub Pages）**：https://feyker5642.github.io/cat-companion-ext/
-- **下載最新版擴充包（v1.1.0 Release）**：https://github.com/Feyker5642/cat-companion-ext/releases/latest
+- **下載最新版擴充包（v1.2.0 Release）**：https://github.com/Feyker5642/cat-companion-ext/releases/latest
 - **公開隱私權聲明（零連網／零資料收集）**：https://feyker5642.github.io/cat-companion-ext/privacy.html
 
 ## 主要特色
@@ -14,7 +14,8 @@
   - 支援 `front / left / right / back` 四個平面視圖繪製，右側 360° 轉盤舞台即時呈現。
   - 解剖分區對位貼圖（頭耳、軀幹四肢、尾巴獨立投影）搭配 `4px` 鄰色外擴補色與跨角度柔邊羽化，雙眼與五官永遠清晰置於塗層之上。
   - **6 種畫筆與輔助工具**：毛絨筆、噴槍、色塊、虎斑紋、5 款印章（愛心／星星／肉球／月亮／小魚）、底圖橡皮擦；內建分部位與容差油漆桶、吸管、左右鏡像對稱、輪廓鎖定與 30 步 Undo / Redo（`Ctrl+Z` / `Ctrl+Y`、`[` / `]` 調筆刷）。
-  - **5 種毛長與質感系統**：柔順短毛（`short_fur`）、毛茸茸外輪廓絨毛簇（`fluffy`）、布偶／波斯蓬鬆長毛圍脖＋耳尖聰明毛＋1.55× 大澎尾（`long_fur`）、星塵亮粉（`stardust`）、手作毛線（`knit`），另支援 6 款球面平衡眼型（經典亮眼／呆萌豆豆／慵懶半瞇／笑彎月牙／星星水汪／微挑酷眼）、3 款耳型與 5 款配件。
+  - **5 種毛長與質感系統**：柔順短毛（`short_fur`）、毛茸茸外輪廓絨毛簇＋側面 3 字手繪毛線條（`fluffy`）、布偶／波斯蓬鬆長毛圍脖＋耳尖聰明毛＋1.58× 羽毛大掃把尾（`long_fur`）、星塵亮粉（`stardust`）、手作毛線（`knit`），另支援 6 款球面平衡眼型（經典亮眼／呆萌豆豆／慵懶半瞇／笑彎月牙／星星水汪／微挑酷眼）、3 款耳型與 5 款與貓本體同源手繪風格配件（小領結／酷墨鏡／土星環／小圍巾）。
+  - **右鍵伸爪互動選單（Shadow DOM 隔離）**：右鍵喚出浮動互動選單時貓咪主動跑來側邊伸爪戳選項並冒氣泡，支援複製選取文字、丟玩具、翻肚撒嬌、切換曼赤肯短腿、快速換花色、開啟工作室與暫時收起。擴充版預設「點貓／紙箱／毛線球或 `Alt+右鍵`」開啟（空白處 100% 保留原生工作右鍵），Popup 內可隨時切為全網頁右鍵模式（`Shift+右鍵` 保留原生）。
   - 支援 6 個本機自訂槽位、外觀配方 JSON 匯出／匯入與透明背景貼紙 PNG 下載。
 - **6 套待機小劇場與互動道具**：自動輪播理毛、打哈欠、貓咪麵包、伸懶腰、盯空氣與翻肚睡姿；可隨時從工具列丟出紙箱、星塵蝴蝶或毛線球，也能直接嚕頭觸發呼嚕愛心，或切為「安靜模式」不干擾工作。
 - **公司電腦與隱私友善設計**：
@@ -24,7 +25,7 @@
 
 ## Chrome / Edge 安裝方式（3 步驟）
 
-1. **下載並解壓擴充包**：前往 [GitHub Releases](https://github.com/Feyker5642/cat-companion-ext/releases/latest) 或[線上試玩頁底部下載按鈕](https://feyker5642.github.io/cat-companion-ext/)取得 `cat-companion-ext-v1.1.0.zip`，解壓縮到任意本機資料夾（根目錄即包含 `manifest.json`；本機開發亦可直接使用 `dist/extension/`）。
+1. **下載並解壓擴充包**：前往 [GitHub Releases](https://github.com/Feyker5642/cat-companion-ext/releases/latest) 或[線上試玩頁底部下載按鈕](https://feyker5642.github.io/cat-companion-ext/)取得 `cat-companion-ext-v1.2.0.zip`，解壓縮到任意本機資料夾（根目錄即包含 `manifest.json`；本機開發亦可直接使用 `dist/extension/`）。
 2. **開啟擴充功能管理頁**：在 Chrome 位址列輸入 `chrome://extensions`（Edge 輸入 `edge://extensions`），並開啟右上角「開發人員模式」。
 3. **載入未封裝項目**：點擊「載入未封裝項目」，選擇第 1 步的資料夾即可完成安裝；點擊瀏覽器工具列的傑利圖示可開關活貓、換花色、丟玩具或開啟完整塗裝工作室。
 
@@ -45,7 +46,7 @@
 # 重新打包 Chrome/Edge 擴充（dist/extension/）、網頁版（dist/web/）與商店包 ZIP
 npm run build
 
-# 執行核心 18 骨引擎、花色、眼型、毛長、塗裝與會議網域單元測試（16 項）
+# 執行核心 18 骨引擎、花色、眼型、毛長、全配件安全間距、塗裝、右鍵守衛與會議網域單元測試（18 項）
 npm test
 
 # 執行 MV3 合規、CSP／零外部請求掃描、ZIP 無損解壓與儲存層測試（6 項）
@@ -67,6 +68,7 @@ tools/
   generate_icons.mjs  # 16/32/48/128px（及 300px）向量 PNG 圖示產生器
   capture_qa.mjs      # Playwright 真實 Chromium 視覺與互動驗收腳本
   capture_qa_v11.mjs  # v1.1.0 9 張高清視覺實拍驗收腳本
+  capture_qa_v12.mjs  # v1.2.0 全配件×角度、耳型×3字毛線條、右鍵伸爪選單與回歸實拍驗收腳本
 tests/
   core.test.mjs          # 核心物理、眼型、毛長、塗裝與隱身邏輯單元測試
   build_and_ext.test.mjs # 建置產物、MV3 權限、CSP 與 ZIP 驗證測試
@@ -76,7 +78,7 @@ store_assets/
 dist/
   extension/                 # 可直接載入 Chrome / Edge 的已建置擴充
   web/                       # 可直接部署 GitHub Pages 的靜態網頁試玩版（含 privacy.html 與 downloads/）
-  cat-companion-ext-v1.1.0.zip # 商店／分享用標準封裝 ZIP
+  cat-companion-ext-v1.2.0.zip # 商店／分享用標準封裝 ZIP
 ```
 
 ## 授權

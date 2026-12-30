@@ -31,7 +31,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const DIST_EXT = path.join(ROOT, "dist", "extension");
 const DIST_WEB = path.join(ROOT, "dist", "web");
-const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.1.0.zip");
+const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.2.0.zip");
 
 let passed = 0;
 let failed = 0;
@@ -110,10 +110,11 @@ await test("dist/extension/manifest.json 合法 MV3、權限嚴格僅含 ['stora
   const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 
   assert.equal(m.manifest_version, 3);
-  assert.equal(m.version, "1.1.0", "manifest version 須為 1.1.0");
+  assert.equal(m.version, "1.2.0", "manifest version 須為 1.2.0");
   assert.deepEqual(m.permissions, ["storage"], "permissions 必須嚴格只含 ['storage']");
   assert.equal(m.host_permissions, undefined, "禁止申請 host_permissions");
   assert.equal(m.optional_permissions, undefined, "禁止申請多餘 optional_permissions");
+  assert.equal(m.background?.service_worker, "background.js", "須含輕量 background.js 以免暴露 web_accessible_resources");
   assert.ok(m.action?.default_popup === "popup.html");
   assert.ok(Array.isArray(m.content_scripts) && m.content_scripts.length === 1);
   assert.deepEqual(m.content_scripts[0].js, ["content.js"]);
@@ -121,6 +122,7 @@ await test("dist/extension/manifest.json 合法 MV3、權限嚴格僅含 ['stora
 
   // 確認所有宣告檔與 studio 檔案皆存在
   const required = [
+    "background.js",
     "popup.html",
     "popup.css",
     "popup.js",
@@ -232,13 +234,13 @@ await test("dist/web/index.html、privacy.html 與下載 ZIP 資源完整存在�
       assert.ok(fs.existsSync(path.join(DIST_WEB, ref)), `dist/web/${pageName} 缺少站內連結目標：${ref}`);
     }
   }
-  const webZip = path.join(DIST_WEB, "downloads", "cat-companion-ext-v1.1.0.zip");
-  assert.ok(fs.existsSync(webZip), "缺少 dist/web/downloads/cat-companion-ext-v1.1.0.zip");
+  const webZip = path.join(DIST_WEB, "downloads", "cat-companion-ext-v1.2.0.zip");
+  assert.ok(fs.existsSync(webZip), "缺少 dist/web/downloads/cat-companion-ext-v1.2.0.zip");
   assert.ok(fs.readFileSync(webZip).equals(fs.readFileSync(ZIP_PATH)), "網頁下載 ZIP 與 dist 主 ZIP 位元不一致");
 });
 
-await test("dist/cat-companion-ext-v1.1.0.zip 可無損解壓、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
-  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.1.0.zip");
+await test("dist/cat-companion-ext-v1.2.0.zip 可無損解壓、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
+  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.2.0.zip");
   const zipBuf = fs.readFileSync(ZIP_PATH);
   const extracted = parseAndExtractZip(zipBuf);
   assert.ok(extracted.has("manifest.json"), "ZIP 根目錄必須直接為 manifest.json");
@@ -260,6 +262,7 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
   const def = createDefaultState();
   assert.equal(def.enabled, true);
   assert.equal(def.autoHideOnMeeting, true);
+  assert.equal(def.contextMenuMode, "cat_or_alt");
   assert.equal(def.moodMode, "lively");
   assert.equal(def.scale, 1.0);
   assert.equal(def.appearance.coat, "jerry_blue");
@@ -318,9 +321,11 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
       lastToy = cmd.kind;
     });
 
-    await saveState({ appearance: { coat: "tuxedo", name: "小賓士" } });
+    await saveState({ appearance: { coat: "tuxedo", name: "小賓士" }, contextMenuMode: "page" });
     assert.ok(syncedCount >= 1);
     assert.equal(lastSyncedCoat, "tuxedo");
+    const afterCtx = await loadState();
+    assert.equal(afterCtx.contextMenuMode, "page");
 
     await dispatchToyCommand("box");
     assert.equal(lastToy, "box");

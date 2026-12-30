@@ -1,4 +1,4 @@
-// 管什麼：Edge Add-ons 與 Chrome Web Store 上架素材一鍵產出腳本（從 qa_proof_v11/ 與向量圖示引擎精準合成全部 7 張標準像素 PNG）。
+// 管什麼：Edge Add-ons 與 Chrome Web Store 上架素材一鍵產出腳本（從 qa_proof_v12/ 與 qa_proof_v11/ 及向量圖示引擎精準合成全部 7 張標準像素 PNG）。
 // 誰呼叫：`node tools/build_store_kit.mjs`（需本機 Python 3 + Pillow；不硬編任何使用者本機路徑）。
 // 關鍵數值：4 張 1280×800 截圖、1 張 440×280 宣傳磚、300×300 Edge Logo、128×128 Chrome Icon，全部寫入 store_assets/。
 
@@ -11,7 +11,8 @@ import { renderCatIconPng } from "./generate_icons.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
-const QA_DIR = path.join(ROOT, "qa_proof_v11");
+const QA_V12_DIR = path.join(ROOT, "qa_proof_v12");
+const QA_V11_DIR = path.join(ROOT, "qa_proof_v11");
 const DIST_ICONS = path.join(ROOT, "dist", "extension", "icons");
 const OUT_DIR = path.join(ROOT, "store_assets");
 
@@ -20,8 +21,9 @@ import os
 import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-qa_dir = sys.argv[1]
-out_dir = sys.argv[2]
+qa_v12_dir = sys.argv[1]
+qa_v11_dir = sys.argv[2]
+out_dir = sys.argv[3]
 
 BG_WARM = (244, 240, 232)      # #F4F0E8 專案暖紙底
 INK_1 = (31, 29, 36)           # #1F1D24 主文字色
@@ -84,16 +86,21 @@ def paste_centered_card(canvas_rgba, card_wrap, pad, left, top):
     canvas_rgba.alpha_composite(card_wrap, (left - pad, top - pad))
 
 # 1. screenshot_1_style_1280x800.png
-im1 = Image.open(os.path.join(qa_dir, "04_v11_studio_tab_style_1280x800.png")).convert("RGB")
+im1_path = os.path.join(qa_v12_dir, "06_v12_studio_style_1280x800.png")
+if not os.path.exists(im1_path):
+    im1_path = os.path.join(qa_v11_dir, "04_v11_studio_tab_style_1280x800.png")
+im1 = Image.open(im1_path).convert("RGB")
 im1.resize((1280, 800), Image.Resampling.LANCZOS).save(os.path.join(out_dir, "screenshot_1_style_1280x800.png"), optimize=True)
 
 # 2. screenshot_2_paint_1280x800.png
-im2 = Image.open(os.path.join(qa_dir, "05_v11_studio_tab_paint_1280x800.png")).convert("RGB")
+im2 = Image.open(os.path.join(qa_v11_dir, "05_v11_studio_tab_paint_1280x800.png")).convert("RGB")
 im2.resize((1280, 800), Image.Resampling.LANCZOS).save(os.path.join(out_dir, "screenshot_2_paint_1280x800.png"), optimize=True)
 
-# 3. screenshot_3_fur_and_eyes_1280x800.png（從 09_v11_fur_closeup_4angles.png 完整居中呈現白卡矩陣，無變形）
-im9 = Image.open(os.path.join(qa_dir, "09_v11_fur_closeup_4angles.png")).convert("RGB")
-# 精準偵測白色大卡片邊界，保留 100% 卡片內容（3 排毛長 × 4 角度），換上乾淨商店標題
+# 3. screenshot_3_fur_and_eyes_1280x800.png（從 v1.2 08_v12_fur_4angles_store.png 完整居中呈現白卡矩陣，無變形）
+im9_path = os.path.join(qa_v12_dir, "08_v12_fur_4angles_store.png")
+if not os.path.exists(im9_path):
+    im9_path = os.path.join(qa_v11_dir, "09_v11_fur_closeup_4angles.png")
+im9 = Image.open(im9_path).convert("RGB")
 px9 = im9.load()
 w9, h9 = im9.size
 white_ys = [y for y in range(h9) if px9[w9 // 2, y] == (255, 255, 255)]
@@ -107,10 +114,10 @@ c3 = Image.new("RGBA", (1280, 800), BG_WARM + (255,))
 d3 = ImageDraw.Draw(c3)
 f3_title = load_font(CJK_BOLD, 28)
 f3_sub = load_font(CJK_REG, 15)
-d3.text((48, 28), "三款毛長質感 · 360° 四角度實景對照", fill=INK_1, font=f3_title)
-d3.text((48, 66), "柔順短毛 ／ 毛茸茸 ／ 蓬鬆長毛（搭配 6 款球面平衡眼型與 8 款真實花色，可自由調節質感強度）", fill=INK_2, font=f3_sub)
+d3.text((48, 28), "三款毛長質感與手繪配件 · 360° 四角度實景對照", fill=INK_1, font=f3_title)
+d3.text((48, 66), "柔順短毛 ／ 毛茸茸（含側面 3 字毛線條） ／ 蓬鬆長毛，搭配 6 眼型、8 花色與 4 款一致描邊配件", fill=INK_2, font=f3_sub)
 
-# 保持原始長寬比縮放至最大可容區域 (1184 x 668) 居中擺放
+# 保持原始長寬比縮放至最大可容區域 (1184 x 666) 居中擺放
 max_w3, max_h3 = 1184, 666
 scale3 = min(max_w3 / fur_card.width, max_h3 / fur_card.height)
 tw3 = int(round(fur_card.width * scale3))
@@ -121,9 +128,9 @@ top3 = 104 + (674 - th3) // 2
 paste_centered_card(c3, card3_wrap, pad3, left3, top3)
 c3.convert("RGB").save(os.path.join(out_dir, "screenshot_3_fur_and_eyes_1280x800.png"), optimize=True)
 
-# 4. screenshot_4_popup_and_web_1280x800.png（左 Web 互動頁 ＋ 右 Popup 工具列快控彈窗，等比居中排版）
-im_web = Image.open(os.path.join(qa_dir, "07b_v11_web.png")).convert("RGB")
-im_pop = Image.open(os.path.join(qa_dir, "07a_v11_popup.png")).convert("RGB")
+# 4. screenshot_4_popup_and_web_1280x800.png（左 Web 右鍵伸爪互動頁 ＋ 右 Popup 工具列快控彈窗，等比居中排版）
+im_web = Image.open(os.path.join(qa_v12_dir, "07b_v12_web_for_store.png")).convert("RGB")
+im_pop = Image.open(os.path.join(qa_v12_dir, "07a_v12_popup_for_store.png")).convert("RGB")
 
 c4 = Image.new("RGBA", (1280, 800), BG_WARM + (255,))
 d4 = ImageDraw.Draw(c4)
@@ -132,14 +139,13 @@ f4_sub = load_font(CJK_REG, 15)
 f4_cap = load_font(CJK_BOLD, 15)
 f4_cap_sub = load_font(CJK_REG, 13)
 
-d4.text((38, 28), "網頁活貓互動伴侶 ＋ 工具列一鍵快控彈窗", fill=INK_1, font=f4_title)
-d4.text((38, 66), "零連網請求 · 僅本機 storage 權限 · 丟紙箱／星塵蝴蝶／毛線球互動 · 視訊會議自動隱身（Alt+Shift+C）", fill=INK_2, font=f4_sub)
+d4.text((38, 28), "右鍵伸爪互動選單 ＋ 工具列一鍵快控彈窗", fill=INK_1, font=f4_title)
+d4.text((38, 66), "零連網 · 僅 storage 權限 · 預設點貓／Alt+右鍵不搶工作右鍵 · 視訊會議自動隱身（Alt+Shift+C）", fill=INK_2, font=f4_sub)
 
-# 左 Web 卡片 (2560x1600 -> 816x510, 嚴格 1.60 等比)
+# 嚴格等比縮放並確保不超出 800px 高度
 web_w, web_h = 816, 510
-# 右 Popup 卡片 (672x968 -> 364x524, 嚴格 0.6942 等比)
-pop_w = 364
-pop_h = int(round(pop_w * im_pop.height / im_pop.width))
+pop_h = 548
+pop_w = int(round(pop_h * im_pop.width / im_pop.height))
 
 web_wrap, web_pad = rounded_card_with_shadow(im_web, web_w, web_h, radius=14, shadow_blur=14, shadow_offset=(0, 8), shadow_alpha=28)
 pop_wrap, pop_pad = rounded_card_with_shadow(im_pop, pop_w, pop_h, radius=16, shadow_blur=16, shadow_offset=(0, 8), shadow_alpha=32)
@@ -148,25 +154,24 @@ gap4 = 24
 total_w4 = web_w + gap4 + pop_w
 left_web = (1280 - total_w4) // 2
 left_pop = left_web + web_w + gap4
-top_pop = 122
+top_pop = 114
 top_web = top_pop + (pop_h - web_h) // 2
 
 paste_centered_card(c4, web_wrap, web_pad, left_web, top_web)
 paste_centered_card(c4, pop_wrap, pop_pad, left_pop, top_pop)
 
 # 下方乾淨標註
-cap_y = top_pop + pop_h + 24
-d4.text((left_web + 6, cap_y), "全網頁活貓伴侶與免安裝網頁塗裝工坊", fill=INK_1, font=f4_cap)
-d4.text((left_web + 6, cap_y + 24), "滑鼠追逐、嚕頭呼嚕、6 套待機小劇場與即時換裝", fill=INK_2, font=f4_cap_sub)
+cap_y = top_pop + pop_h + 22
+d4.text((left_web + 6, cap_y), "全網頁右鍵伸爪互動選單與免安裝塗裝工坊", fill=INK_1, font=f4_cap)
+d4.text((left_web + 6, cap_y + 24), "右鍵叫活貓跑來伸爪戳選單丟玩具、翻肚撒嬌與換花色", fill=INK_2, font=f4_cap_sub)
 
 d4.text((left_pop + 6, cap_y), "工具列精簡快控彈窗", fill=INK_1, font=f4_cap)
-d4.text((left_pop + 6, cap_y + 24), "一鍵開關活貓、換花色眼型與丟玩具", fill=INK_2, font=f4_cap_sub)
+d4.text((left_pop + 6, cap_y + 24), "一鍵切換右鍵模式、花色眼型與丟玩具", fill=INK_2, font=f4_cap_sub)
 
 c4.convert("RGB").save(os.path.join(out_dir, "screenshot_4_popup_and_web_1280x800.png"), optimize=True)
 
-# 5. promo_small_440x280.png（暖奶油漸層底 ＋ 去背藍灰蓬鬆長毛曼赤肯 ＋ 清爽繁英標題，0 截字）
+# 5. promo_small_440x280.png（暖奶油漸層底 ＋ 藍灰蓬鬆長毛曼赤肯徽章 ＋ 清爽繁英標題，0 截字）
 promo = Image.new("RGBA", (440, 280), (253, 250, 244, 255))
-# 溫潤奶油紙垂直漸層
 ppx = promo.load()
 for y in range(280):
     t = y / 279.0
@@ -176,8 +181,15 @@ for y in range(280):
     for x in range(440):
         ppx[x, y] = (r, g, b, 255)
 
-# 左側：直接使用 09_v11_fur_closeup_4angles.png Row 2 Col 1（新蓬鬆長毛 3/4 側 45°）原汁原味 2x 高清圓形徽章，4x 超採樣圓邊零鋸齒零去背殘點
-long_fur_raw = im9.crop((966 + 44, 1308 + 52, 1446 - 44, 1788 - 36))
+# 左側：動態從 fur_card 切出第 3 排（蓬鬆長毛）第 2 欄（3/4 側 45°）作為 2x 高清圓形徽章
+fw, fh = fur_card.size
+cell_w = int(round((fw - 340) / 4.0))
+cell_h = int(round((fh - 70) / 3.0))
+cx0 = int(round(340 + cell_w * 1.0 + 36))
+cy0 = int(round(70 + cell_h * 2.0 + 36))
+cx1 = min(fw - 10, int(round(340 + cell_w * 2.0 - 36)))
+cy1 = min(fh - 10, int(round(70 + cell_h * 3.0 - 24)))
+long_fur_raw = fur_card.crop((cx0, cy0, cx1, cy1))
 medallion_d = 188
 ss = 4
 med_hi = long_fur_raw.resize((medallion_d * ss, medallion_d * ss), Image.Resampling.LANCZOS).convert("RGBA")
@@ -229,7 +241,7 @@ pd.text((tx, 186), "蓬鬆長毛 · 2D 四視圖塗裝工坊", fill=(58, 54, 66)
 
 # 右下極簡版本角標
 f_ver = load_font(LATIN_SEMI, 11)
-pd.text((tx, 224), "Chrome / Edge MV3  ·  v1.1.0", fill=(134, 129, 143), font=f_ver)
+pd.text((tx, 224), "Chrome / Edge MV3  ·  v1.2.0", fill=(134, 129, 143), font=f_ver)
 
 # 外框細緻暖邊收尾
 pd.rectangle((0, 0, 439, 279), outline=(224, 216, 204), width=1)
@@ -251,9 +263,9 @@ function readPngDimensions(filePath) {
 }
 
 function main() {
-  console.log("=== Building Edge Add-ons & Chrome Web Store Asset Kit ===");
-  if (!fs.existsSync(QA_DIR)) {
-    throw new Error("缺少 qa_proof_v11/ 視覺截圖目錄，請先執行 node tools/capture_qa_v11.mjs");
+  console.log("=== Building Edge Add-ons & Chrome Web Store Asset Kit (v1.2.0) ===");
+  if (!fs.existsSync(QA_V12_DIR)) {
+    throw new Error("缺少 qa_proof_v12/ 視覺截圖目錄，請先執行 node tools/capture_qa_v12.mjs");
   }
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -270,7 +282,7 @@ function main() {
   }
 
   // 2. 透過本機 Python Pillow 合成 4 張 1280×800 截圖與 440×280 宣傳磚
-  const py = spawnSync("python", ["-c", PYTHON_COMPOSITOR, QA_DIR, OUT_DIR], {
+  const py = spawnSync("python", ["-c", PYTHON_COMPOSITOR, QA_V12_DIR, QA_V11_DIR, OUT_DIR], {
     encoding: "utf8",
     stdio: "pipe",
   });

@@ -3,7 +3,12 @@
 // 關鍵數值：MAX_SLOTS（6 個自訂貓咪槽位）、STORAGE_KEY / COMMAND_KEY（免 tabs 權限派送玩具指令）。
 
 import { createDefaultAppearance, normalizeAppearance } from "../core/coats.js";
-import { clampCompanionScale, extractHostname } from "../core/companionRuntime.js";
+import {
+  DEFAULT_CONTEXT_MENU_MODE,
+  clampCompanionScale,
+  extractHostname,
+  normalizeContextMenuMode,
+} from "../core/companionRuntime.js";
 
 export const STORAGE_KEY = "cat_companion_state_v1";
 export const COMMAND_KEY = "cat_companion_cmd_v1";
@@ -93,6 +98,7 @@ export function createDefaultState() {
     enabled: true,
     autoHideOnMeeting: true,
     hiddenDomains: [],
+    contextMenuMode: DEFAULT_CONTEXT_MENU_MODE,
     moodMode: "lively",
     scale: 1.0,
     appearance: {
@@ -139,6 +145,7 @@ export function normalizeState(raw = {}) {
     enabled: typeof src.enabled === "boolean" ? src.enabled : def.enabled,
     autoHideOnMeeting: typeof src.autoHideOnMeeting === "boolean" ? src.autoHideOnMeeting : def.autoHideOnMeeting,
     hiddenDomains: normalizeHiddenDomains(src.hiddenDomains),
+    contextMenuMode: normalizeContextMenuMode(src.contextMenuMode),
     moodMode,
     scale,
     appearance,

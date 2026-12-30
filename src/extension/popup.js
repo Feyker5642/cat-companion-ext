@@ -39,6 +39,8 @@ async function initPopup() {
   const slotsListEl = document.getElementById("pop-slots-list");
   const toyRow = document.getElementById("pop-toy-row");
   const toyFeedback = document.getElementById("pop-toy-feedback");
+  const ctxBtns = Array.from(document.querySelectorAll("[data-ctx-mode]"));
+  const ctxHintEl = document.getElementById("pop-ctx-hint");
   const openStudioBtn = document.getElementById("pop-open-studio");
   const studioIcoSlot = document.getElementById("pop-studio-ico");
   const meetingStateEl = document.getElementById("pop-meeting-state");
@@ -158,6 +160,13 @@ async function initPopup() {
     });
   }
 
+  for (const btn of ctxBtns) {
+    btn.addEventListener("click", async () => {
+      state = await saveState({ contextMenuMode: btn.dataset.ctxMode });
+      renderUi();
+    });
+  }
+
   scaleRange.addEventListener("input", () => {
     scaleVal.textContent = `${scaleRange.value}%`;
   });
@@ -205,6 +214,12 @@ async function initPopup() {
     }
     for (const btn of moodBtns) {
       btn.classList.toggle("is-active", btn.dataset.mood === state.moodMode);
+    }
+    for (const btn of ctxBtns) {
+      btn.classList.toggle("is-active", btn.dataset.ctxMode === state.contextMenuMode);
+    }
+    if (ctxHintEl) {
+      ctxHintEl.textContent = state.contextMenuMode === "page" ? "Shift+右鍵原生" : "不搶工作右鍵";
     }
 
     const pct = Math.round(state.scale * 100);

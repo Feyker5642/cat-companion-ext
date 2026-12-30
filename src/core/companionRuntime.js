@@ -1,9 +1,9 @@
-// 管什麼：全網頁極輕浮層運行大腦（單層 pointer-events:none Canvas、追滑鼠／嚕頭／道具召喚／安靜與活潑模式／視訊會議自動隱身）。
+// 管什麼：全網頁極輕浮層運行大腦（單層 pointer-events:none Canvas、Shadow DOM 隔離右鍵伸爪互動選單、追滑鼠／嚕頭／道具召喚／安靜與活潑模式／視訊會議自動隱身）。
 // 誰呼叫：Chrome 擴充 content script、網頁體驗頁與 tests/core.test.mjs。
-// 關鍵數值：OVERLAY_Z_INDEX（2147483640）、DEFAULT_HIDDEN_DOMAINS（Meet/Teams/Zoom/Webex）、SCALE_RANGE（0.65–1.35）。
+// 關鍵數值：OVERLAY_Z_INDEX（2147483640）、CONTEXT_MENU_MODES（cat_or_alt / page）、DEFAULT_HIDDEN_DOMAINS（Meet/Teams/Zoom/Webex）、SCALE_RANGE（0.65–1.35）。
 
 import { CLIP_MAP } from "./clips.js";
-import { createDefaultAppearance, normalizeAppearance } from "./coats.js";
+import { COATS, COAT_IDS, createDefaultAppearance, normalizeAppearance } from "./coats.js";
 import {
   createCatState,
   interactBoxAt,
@@ -27,6 +27,9 @@ import {
 export const OVERLAY_Z_INDEX = 2147483640;
 export const SCALE_MIN = 0.65;
 export const SCALE_MAX = 1.35;
+
+export const CONTEXT_MENU_MODES = ["cat_or_alt", "page"];
+export const DEFAULT_CONTEXT_MENU_MODE = "cat_or_alt";
 
 export const DEFAULT_HIDDEN_DOMAINS = [
   "meet.google.com",
@@ -70,7 +73,174 @@ export function clampCompanionScale(value) {
   return Math.max(SCALE_MIN, Math.min(SCALE_MAX, Number(n.toFixed(2))));
 }
 
-// 建立可掛載於任意網頁的極輕量單層 Canvas 浮層控制器
+export function normalizeContextMenuMode(mode) {
+  return mode === "page" ? "page" : DEFAULT_CONTEXT_MENU_MODE;
+}
+
+// 右鍵伸爪互動選單觸發判定（純函式）：確保擴充版預設不搶工作右鍵、網頁版與 Shift+右鍵皆可保留原生選單
+export function shouldTriggerContextMenu({
+  mode = DEFAULT_CONTEXT_MENU_MODE,
+  shiftKey = false,
+  altKey = false,
+  hitTarget = false,
+  isEditable = false,
+} = {}) {
+  if (isEditable || shiftKey) return false;
+  const safeMode = normalizeContextMenuMode(mode);
+  if (safeMode === "page") return true;
+  return Boolean(hitTarget || altKey);
+}
+
+// Shadow DOM 內建極簡線條圖示（零外部依賴、100% 離線）
+const MENU_ICON_PATHS = {
+  copy: "M8 5h8v10H8zM5 8v10h8",
+  yarn: "M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14M5.5 7.5c3 1.5 6 1.5 9 0M5.8 12.2c2.8-1.4 5.6-1.4 8.4 0",
+  butterfly: "M10 7v6M10 9C7.5 5 3 5.5 4.2 9.5C5.2 12.2 8 11.8 10 10.6M10 9c2.5-4 7-3.5 5.8.5c-1 2.7-3.8 2.3-5.8 1.1",
+  box: "M3.5 7.5L10 4.5l6.5 3v7L10 17.5l-6.5-3zM3.5 7.5L10 10.5l6.5-3M10 10.5v7",
+  roll: "M5 12.5c0-3 2.2-5.5 5-5.5s5 2.5 5 5.5M7.2 8.2L6.2 5.4l2.4 1.3M12.8 8.2l1-2.8l-2.4 1.3M8.2 12.8c.9.9 2.7.9 3.6 0",
+  munchkin: "M4 11.5c1.5-2.8 4-4 6.8-4c2.8 0 4.5 1.3 5.2 3.8M6.5 12v3.2M13.5 12v3.2M4 15.5h12",
+  coat: "M10 3.5a6.5 6.5 0 1 0 6.5 6.5c0-1.4-.9-2.2-2.2-2.2h-1.2a1.3 1.3 0 0 1-1.3-1.3c0-1.7-.7-3-1.8-3z",
+  studio: "M4.5 15.5l2.2-.6L15 6.6l-1.6-1.6l-8.3 8.3zM12.2 6.2l1.6 1.6",
+  hide: "M3.5 10c1.8-2.8 4.1-4.2 6.5-4.2s4.7 1.4 6.5 4.2M4 4l12 12",
+};
+
+const MENU_SHADOW_CSS = `
+  :host {
+    all: initial;
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: ${OVERLAY_Z_INDEX - 1};
+    font-family: "Segoe UI Variable Text", "Microsoft JhengHei UI", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  .cat-ctx {
+    position: fixed;
+    width: 236px;
+    padding: 6px;
+    border-radius: 12px;
+    border: 1px solid rgba(31, 29, 36, 0.14);
+    background: rgba(250, 247, 242, 0.96);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 14px 34px rgba(31, 29, 36, 0.18), 0 2px 6px rgba(31, 29, 36, 0.08);
+    display: grid;
+    gap: 2px;
+    pointer-events: auto;
+    color: #1F1D24;
+    user-select: none;
+    animation: catCtxIn 115ms cubic-bezier(0.2, 0.85, 0.3, 1);
+  }
+  @keyframes catCtxIn {
+    from { opacity: 0; transform: scale(0.96) translateY(-3px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .cat-ctx-head {
+    margin: 0 0 2px;
+    padding: 5px 8px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #6B6575;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cat-ctx-item {
+    all: unset;
+    box-sizing: border-box;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: #1F1D24;
+    cursor: pointer;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+  .cat-ctx-item:hover,
+  .cat-ctx-item:focus-visible {
+    background: rgba(43, 92, 230, 0.11);
+    color: #1E4BD0;
+  }
+  .cat-ctx-item:focus-visible {
+    outline: 2px solid #2B5CE6;
+    outline-offset: -1px;
+  }
+  .cat-ctx-ico {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #5C5866;
+  }
+  .cat-ctx-item:hover .cat-ctx-ico,
+  .cat-ctx-item:focus-visible .cat-ctx-ico {
+    color: #2B5CE6;
+  }
+  .cat-ctx-meta {
+    font-size: 11px;
+    font-weight: 500;
+    color: #7E7989;
+    font-variant-numeric: tabular-nums;
+  }
+  .cat-ctx-item:hover .cat-ctx-meta {
+    color: #2B5CE6;
+  }
+  .cat-ctx-item.is-muted {
+    margin-top: 4px;
+    color: #6B6575;
+  }
+  .cat-ctx-item.is-muted:hover,
+  .cat-ctx-item.is-muted:focus-visible {
+    background: rgba(197, 56, 56, 0.09);
+    color: #B42318;
+  }
+  .cat-ctx-item.is-muted:hover .cat-ctx-ico,
+  .cat-ctx-item.is-muted:focus-visible .cat-ctx-ico {
+    color: #B42318;
+  }
+`;
+
+function createMenuSvgIcon(key) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", MENU_ICON_PATHS[key] || MENU_ICON_PATHS.yarn);
+  svg.appendChild(path);
+  return svg;
+}
+
+function isEditableDomTarget(target) {
+  if (!target || typeof target.closest !== "function") return false;
+  if (target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], [data-no-cat-menu]")) {
+    return true;
+  }
+  if (target.tagName === "CANVAS" && target.dataset?.catCompanionOverlay !== "1") {
+    return true;
+  }
+  return Boolean(target.closest(".st-paint-canvas, .st-paint-stage, .st-stage-wrap"));
+}
+
+// 建立可掛載於任意網頁的極輕量單層 Canvas 浮層控制器（含 Shadow DOM 隔離右鍵伸爪互動選單）
 export function createCompanionOverlay(options = {}) {
   const initialAppearance = normalizeAppearance(options.appearance ?? createDefaultAppearance());
   let appearance = { ...initialAppearance };
@@ -79,9 +249,13 @@ export function createCompanionOverlay(options = {}) {
   let showBones = Boolean(options.showBones);
   let extraHiddenDomains = Array.isArray(options.hiddenDomains) ? [...options.hiddenDomains] : [];
   let autoHideOnMeeting = options.autoHideOnMeeting !== false;
+  let contextMenuMode = normalizeContextMenuMode(options.contextMenuMode);
+  const enableContextMenu = options.enableContextMenu !== false;
   const baseScale = Number(options.baseScale) || 0.94;
   const enableHotkeys = options.enableHotkeys !== false;
   const onToggleEnabled = typeof options.onToggleEnabled === "function" ? options.onToggleEnabled : null;
+  const onAppearanceChange = typeof options.onAppearanceChange === "function" ? options.onAppearanceChange : null;
+  const onOpenStudio = typeof options.onOpenStudio === "function" ? options.onOpenStudio : null;
 
   const isAutoHiddenNow = () => {
     if (!autoHideOnMeeting || typeof window === "undefined") return false;
@@ -91,6 +265,11 @@ export function createCompanionOverlay(options = {}) {
   let mounted = false;
   let canvas = null;
   let ctx = null;
+  let menuHost = null;
+  let menuShadow = null;
+  let menuEl = null;
+  let menuOpen = false;
+  let menuState = null;
   let cat = null;
   let rafId = 0;
   let lastNow = 0;
@@ -103,7 +282,8 @@ export function createCompanionOverlay(options = {}) {
     el.style.width = "100vw";
     el.style.height = "100vh";
     el.style.pointerEvents = "none";
-    el.style.zIndex = String(OVERLAY_Z_INDEX);
+    // Canvas 置於 Shadow DOM 選單正上方一層，讓伸爪與星光粒子可輕探選單邊緣，同時 pointer-events:none 零阻擋選單點擊
+    el.style.zIndex = String(OVERLAY_Z_INDEX + 1);
     el.style.display = "block";
     el.setAttribute("aria-hidden", "true");
     el.dataset.catCompanionOverlay = "1";
@@ -118,6 +298,7 @@ export function createCompanionOverlay(options = {}) {
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     resizeStage(cat, w, h);
+    if (menuOpen) closeMenu(true);
   };
 
   const shouldRender = () => mounted && enabled && !isAutoHiddenNow() && (typeof document === "undefined" || !document.hidden);
@@ -176,7 +357,7 @@ export function createCompanionOverlay(options = {}) {
 
     if (cat.box && behindFront) drawBoxFront(ctx, cat.box, appearance, Boolean(cat.inBox));
     drawButterfly(ctx, cat.butterfly, cat.time);
-    drawCatBubbleAndParticles(ctx, cat, proj);
+    drawCatBubbleAndParticles(ctx, cat, proj, appearance);
 
     rafId = window.requestAnimationFrame(renderFrame);
   };
@@ -189,14 +370,31 @@ export function createCompanionOverlay(options = {}) {
     } else if (!shouldRender() && rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
+      if (menuOpen) closeMenu(true);
       if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
   };
 
   const isPointNearCat = (x, y) => {
     if (!cat) return false;
-    const hitR = 46 * appearance.scale;
+    const hitR = 50 * appearance.scale;
     return Math.hypot(x - cat.x, y - (cat.y - 30 * appearance.scale)) <= hitR;
+  };
+
+  const isPointOnInteractiveTarget = (x, y) => {
+    if (!cat) return false;
+    if (isPointNearCat(x, y)) return true;
+    if (cat.box) {
+      const b = cat.box;
+      if (Math.abs(x - b.x) <= b.w * 0.68 && Math.abs(y - (b.y - b.h * 0.45)) <= b.h * 0.82) return true;
+    }
+    if (cat.yarn) {
+      if (Math.hypot(x - cat.yarn.x, y - cat.yarn.y) <= cat.yarn.r + 18) return true;
+    }
+    if (cat.butterfly) {
+      if (Math.hypot(x - cat.butterfly.x, y - cat.butterfly.y) <= 28) return true;
+    }
+    return false;
   };
 
   const summonToy = (toyKind) => {
@@ -219,8 +417,233 @@ export function createCompanionOverlay(options = {}) {
     }
   };
 
+  const ensureMenuShadow = () => {
+    if (menuShadow || typeof document === "undefined") return;
+    menuHost = document.createElement("div");
+    menuHost.dataset.catCompanionMenuHost = "1";
+    menuHost.style.position = "fixed";
+    menuHost.style.inset = "0";
+    menuHost.style.pointerEvents = "none";
+    menuHost.style.zIndex = String(OVERLAY_Z_INDEX - 1);
+    menuShadow = menuHost.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = MENU_SHADOW_CSS;
+    menuShadow.appendChild(style);
+    const parent = document.documentElement || document.body;
+    if (parent) parent.appendChild(menuHost);
+  };
+
+  const closeMenu = (notifyCat = true) => {
+    if (menuEl && menuEl.parentNode) {
+      menuEl.parentNode.removeChild(menuEl);
+    }
+    menuEl = null;
+    menuOpen = false;
+    menuState = null;
+    if (notifyCat && cat) {
+      triggerAction(cat, "menuClose");
+    }
+  };
+
+  // 依貓咪目前位置智慧挑選最近且有足夠空間的選單側邊，避免貓奔跑時橫穿選單文字
+  const pickMenuStandSide = (menuLeft, menuWidth) => {
+    const minSpace = Math.round(112 * appearance.scale);
+    const canLeft = menuLeft >= minSpace;
+    const canRight = window.innerWidth - (menuLeft + menuWidth) >= minSpace;
+    if (canLeft && canRight && cat) {
+      const menuMidX = menuLeft + menuWidth * 0.5;
+      return cat.x < menuMidX ? "left" : "right";
+    }
+    if (canRight) return "right";
+    if (canLeft) return "left";
+    return menuLeft > window.innerWidth - (menuLeft + menuWidth) ? "left" : "right";
+  };
+
+  const pokeMenuRow = (rowBtn, label) => {
+    if (!cat || !menuEl || !menuOpen) return;
+    const mr = menuEl.getBoundingClientRect();
+    const br = rowBtn.getBoundingClientRect();
+    const rowMidY = br.top + br.height * 0.5;
+    const side = menuState?.standSide || pickMenuStandSide(mr.left, mr.width);
+    const standLeft = side === "left";
+    const standOffset = Math.round(52 * appearance.scale);
+    const standX = standLeft ? mr.left - standOffset : mr.right + standOffset;
+    const standY = Math.min(window.innerHeight - 24, Math.max(106, rowMidY + 24));
+    cat.pointer.active = false;
+    triggerAction(cat, "menuPeek", {
+      x: standX,
+      y: standY,
+      menuX: standLeft ? mr.left : mr.right,
+      menuY: rowMidY,
+      label,
+    });
+  };
+
+  const runMenuAction = (actionId) => {
+    const sel = menuState?.selectedText || "";
+    closeMenu(true);
+    if (!cat) return;
+
+    if (actionId === "copy" && sel) {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(sel).catch(() => {});
+      }
+      triggerAction(cat, "purrTurn");
+      cat.meowBubble = "複製好了！✦";
+      cat.meowTimer = 1.4;
+    } else if (actionId === "yarn") {
+      summonToy("yarn");
+    } else if (actionId === "butterfly") {
+      summonToy("butterfly");
+    } else if (actionId === "box") {
+      summonToy("box");
+    } else if (actionId === "roll") {
+      triggerAction(cat, "roll");
+    } else if (actionId === "toggle_munchkin") {
+      const nextBody = appearance.bodyType === "munchkin" ? "standard" : "munchkin";
+      const nextApp = api.updateAppearance({ bodyType: nextBody });
+      triggerAction(cat, "purrTurn");
+      cat.meowBubble = nextBody === "munchkin" ? "變身短腿曼赤肯！" : "切換標準腿！";
+      cat.meowTimer = 1.4;
+      if (onAppearanceChange) onAppearanceChange({ appearance: nextApp, clearPaint: false });
+    } else if (actionId === "cycle_coat") {
+      const curIdx = COAT_IDS.indexOf(appearance.coat);
+      const nextCoatId = COAT_IDS[(curIdx + 1 + COAT_IDS.length) % COAT_IDS.length];
+      const nextCoat = COATS[nextCoatId] || COATS.jerry_blue;
+      paintDoc = null;
+      const nextApp = api.updateAppearance({ coat: nextCoatId });
+      triggerAction(cat, "purrTurn");
+      cat.meowBubble = `換成${nextCoat.name}！✦`;
+      cat.meowTimer = 1.45;
+      if (onAppearanceChange) {
+        onAppearanceChange({ appearance: { ...nextApp, name: nextCoat.name }, clearPaint: true });
+      }
+    } else if (actionId === "studio") {
+      if (onOpenStudio) {
+        onOpenStudio();
+      } else if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          chrome.runtime.sendMessage({ type: "CAT_OPEN_STUDIO" });
+        } catch {
+          // 忽略非擴充背景環境
+        }
+      }
+    } else if (actionId === "hide") {
+      api.setEnabled(false);
+      if (onToggleEnabled) onToggleEnabled(false);
+    }
+  };
+
+  const openMenuAt = (clientX, clientY, { selectedText = "" } = {}) => {
+    if (!cat || !shouldRender() || typeof document === "undefined" || typeof window === "undefined") return false;
+    ensureMenuShadow();
+    if (!menuShadow) return false;
+    closeMenu(false);
+
+    const sel = String(selectedText || "").trim();
+    const menuW = 236;
+    const estH = sel ? 352 : 316;
+    const left = Math.round(Math.max(12, Math.min(window.innerWidth - menuW - 12, clientX)));
+    const top = Math.round(Math.max(16, Math.min(window.innerHeight - estH - 14, clientY)));
+
+    const panel = document.createElement("div");
+    panel.className = "cat-ctx";
+    panel.setAttribute("role", "menu");
+    panel.setAttribute("aria-label", "貓咪右鍵互動選單");
+    panel.style.left = `${left}px`;
+    panel.style.top = `${top}px`;
+
+    const head = document.createElement("p");
+    head.className = "cat-ctx-head";
+    head.textContent = contextMenuMode === "page" ? "貓咪互動 · Shift+右鍵原生" : "貓咪互動 · 點貓或 Alt+右鍵";
+    panel.appendChild(head);
+
+    const coatMeta = COATS[appearance.coat] || COATS.jerry_blue;
+    const isMunchkin = appearance.bodyType === "munchkin";
+    const items = [];
+    if (sel) {
+      items.push({ id: "copy", icon: "copy", label: "複製選取文字", meta: `${sel.length}字`, bubble: "幫你複製！✦" });
+    }
+    items.push(
+      { id: "yarn", icon: "yarn", label: "丟毛線球", meta: "", bubble: "丟球球！快丟！" },
+      { id: "butterfly", icon: "butterfly", label: "放星塵蝴蝶", meta: "", bubble: "有發光蝴蝶！" },
+      { id: "box", icon: "box", label: "丟小紙箱", meta: "", bubble: "要鑽紙箱嗎？" },
+      { id: "roll", icon: "roll", label: "翻肚撒嬌", meta: "", bubble: "翻肚撒嬌嗎？" },
+      {
+        id: "toggle_munchkin",
+        icon: "munchkin",
+        label: "切換曼赤肯短腿",
+        meta: isMunchkin ? "短腿" : "標準",
+        bubble: isMunchkin ? "要變標準腿嗎？" : "變身短腿萌貓！",
+      },
+      { id: "cycle_coat", icon: "coat", label: "快速換花色", meta: coatMeta.name, bubble: "換新毛色！✦" },
+      { id: "studio", icon: "studio", label: "開啟塗裝工作室", meta: "", bubble: "去畫專屬花色！" },
+      { id: "hide", icon: "hide", label: "暫時收起貓咪", meta: "", bubble: "先去休息囉…", muted: true },
+    );
+
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = item.muted ? "cat-ctx-item is-muted" : "cat-ctx-item";
+      btn.setAttribute("role", "menuitem");
+      btn.dataset.action = item.id;
+
+      const icoSpan = document.createElement("span");
+      icoSpan.className = "cat-ctx-ico";
+      icoSpan.appendChild(createMenuSvgIcon(item.icon));
+
+      const lblSpan = document.createElement("span");
+      lblSpan.textContent = item.label;
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "cat-ctx-meta";
+      metaSpan.textContent = item.meta;
+
+      btn.append(icoSpan, lblSpan, metaSpan);
+      btn.addEventListener("pointerenter", () => pokeMenuRow(btn, item.bubble));
+      btn.addEventListener("focus", () => pokeMenuRow(btn, item.bubble));
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        runMenuAction(item.id);
+      });
+      panel.appendChild(btn);
+    }
+
+    menuShadow.appendChild(panel);
+    menuEl = panel;
+    menuOpen = true;
+    const standSide = pickMenuStandSide(left, menuW);
+    menuState = { x: left, y: top, selectedText: sel, standSide };
+
+    // 讓貓咪從最近一側快速奔到選單旁蹲守準備伸爪戳選項，不橫穿選單擋字！
+    const standLeft = standSide === "left";
+    const standOffset = Math.round(52 * appearance.scale);
+    const standX = standLeft ? left - standOffset : left + menuW + standOffset;
+    const standY = Math.min(window.innerHeight - 24, Math.max(106, top + 68));
+    cat.pointer.active = false;
+    triggerAction(cat, "menuPeek", {
+      x: standX,
+      y: standY,
+      menuX: standLeft ? left : left + menuW,
+      menuY: top + 34,
+      label: "選哪個？✦",
+    });
+    return true;
+  };
+
+  const isEventInsideMenu = (e) => {
+    if (!menuHost) return false;
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    return path.includes(menuHost) || (menuEl ? path.includes(menuEl) : false);
+  };
+
   const onPointerMove = (e) => {
     if (!cat || !shouldRender()) return;
+    if (menuOpen) {
+      // 選單開啟期間讓貓專心守在選單旁伸爪互動，不中途追游標跑開
+      cat.pointer.active = false;
+      return;
+    }
     const offsetX = appearance.moodMode === "quiet" ? 0 : 24;
     const offsetY = appearance.moodMode === "quiet" ? 0 : 30;
     setPointer(cat, e.clientX + offsetX, Math.min(window.innerHeight - 24, e.clientY + offsetY), true);
@@ -234,12 +657,16 @@ export function createCompanionOverlay(options = {}) {
   // 被動監聽點擊：不呼叫 preventDefault，確保 0 干擾網頁任何按鈕、連結或表單點擊
   const onPointerDown = (e) => {
     if (!cat || !shouldRender()) return;
+    if (menuOpen) {
+      if (isEventInsideMenu(e)) return;
+      closeMenu(true);
+      return;
+    }
     if (e.button !== 0) return;
     if (interactBoxAt(cat, e.clientX, e.clientY)) return;
     if (isPointNearCat(e.clientX, e.clientY)) {
       const now = Date.now();
       if (now - lastCatClickAt < 450) {
-        // 連點兩下貓咪輪流召喚紙箱／蝴蝶／毛線球
         const cycle = ["box", "butterfly", "yarn"];
         const nextToy = cycle[Math.floor(cat.time) % cycle.length];
         summonToy(nextToy);
@@ -250,7 +677,35 @@ export function createCompanionOverlay(options = {}) {
     }
   };
 
+  const onContextMenu = (e) => {
+    if (!enableContextMenu || !cat || !shouldRender()) return;
+    if (isEventInsideMenu(e)) {
+      e.preventDefault();
+      return;
+    }
+    const hitTarget = isPointOnInteractiveTarget(e.clientX, e.clientY);
+    const isEditable = isEditableDomTarget(e.target);
+    const allow = shouldTriggerContextMenu({
+      mode: contextMenuMode,
+      shiftKey: Boolean(e.shiftKey),
+      altKey: Boolean(e.altKey),
+      hitTarget,
+      isEditable,
+    });
+    if (!allow) {
+      if (menuOpen) closeMenu(true);
+      return;
+    }
+    e.preventDefault();
+    const sel = typeof window !== "undefined" ? window.getSelection?.()?.toString().trim() || "" : "";
+    openMenuAt(e.clientX, e.clientY, { selectedText: sel });
+  };
+
   const onKeyDown = (e) => {
+    if (e.key === "Escape" && menuOpen) {
+      closeMenu(true);
+      return;
+    }
     if (!enableHotkeys || !e.altKey || !e.shiftKey) return;
     const key = String(e.key || "").toUpperCase();
     if (key === "C") {
@@ -298,6 +753,7 @@ export function createCompanionOverlay(options = {}) {
       window.addEventListener("pointermove", onPointerMove, { passive: true });
       window.addEventListener("pointerleave", onPointerLeave, { passive: true });
       window.addEventListener("pointerdown", onPointerDown, { passive: true });
+      window.addEventListener("contextmenu", onContextMenu);
       window.addEventListener("keydown", onKeyDown);
       document.addEventListener("visibilitychange", onVisibilityChange);
 
@@ -308,6 +764,7 @@ export function createCompanionOverlay(options = {}) {
     destroy() {
       if (!mounted) return;
       mounted = false;
+      closeMenu(false);
       if (rafId && typeof window !== "undefined") {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
@@ -321,6 +778,7 @@ export function createCompanionOverlay(options = {}) {
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerleave", onPointerLeave);
         window.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("contextmenu", onContextMenu);
         window.removeEventListener("keydown", onKeyDown);
       }
       if (typeof document !== "undefined") {
@@ -329,8 +787,14 @@ export function createCompanionOverlay(options = {}) {
       if (canvas && canvas.parentNode) {
         canvas.parentNode.removeChild(canvas);
       }
+      if (menuHost && menuHost.parentNode) {
+        menuHost.parentNode.removeChild(menuHost);
+      }
       canvas = null;
       ctx = null;
+      menuHost = null;
+      menuShadow = null;
+      menuEl = null;
       cat = null;
     },
 
@@ -364,6 +828,11 @@ export function createCompanionOverlay(options = {}) {
       return api.updateAppearance({ scale: clampCompanionScale(scale) });
     },
 
+    setContextMenuMode(mode) {
+      contextMenuMode = normalizeContextMenuMode(mode);
+      return contextMenuMode;
+    },
+
     setHiddenDomains(domains = []) {
       extraHiddenDomains = Array.isArray(domains) ? [...domains] : [];
       ensureLoop();
@@ -373,6 +842,9 @@ export function createCompanionOverlay(options = {}) {
       autoHideOnMeeting = Boolean(next);
       ensureLoop();
     },
+
+    openContextMenuAt: (x, y, opts) => openMenuAt(x, y, opts),
+    closeContextMenu: () => closeMenu(true),
 
     summonBox: () => summonToy("box"),
     summonButterfly: () => summonToy("butterfly"),
@@ -393,8 +865,11 @@ export function createCompanionOverlay(options = {}) {
         enabled,
         autoHidden: isAutoHiddenNow(),
         active: shouldRender(),
+        contextMenuMode,
+        menuOpen,
         appearance: { ...appearance },
         clip: cat?.clip ?? "idle",
+        catPos: cat ? { x: Math.round(cat.x), y: Math.round(cat.y) } : null,
       };
     },
   };

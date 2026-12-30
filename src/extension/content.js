@@ -53,9 +53,27 @@ async function initContentOverlay() {
     enabled: state.enabled,
     autoHideOnMeeting: state.autoHideOnMeeting,
     hiddenDomains: state.hiddenDomains,
+    contextMenuMode: state.contextMenuMode,
     enableHotkeys: true,
     onToggleEnabled: (nextEnabled) => {
       saveState({ enabled: nextEnabled }).catch(() => {});
+    },
+    onAppearanceChange: ({ appearance: nextApp, clearPaint }) => {
+      const patch = { appearance: nextApp };
+      if (clearPaint) {
+        patch.activeSlotId = null;
+        patch.paintData = null;
+      }
+      saveState(patch).catch(() => {});
+    },
+    onOpenStudio: () => {
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        try {
+          chrome.runtime.sendMessage({ type: "CAT_OPEN_STUDIO" });
+        } catch {
+          // 忽略背景頁未就緒狀況
+        }
+      }
     },
   });
 
@@ -65,6 +83,7 @@ async function initContentOverlay() {
     overlay.setEnabled(nextState.enabled);
     overlay.setAutoHideOnMeeting(nextState.autoHideOnMeeting);
     overlay.setHiddenDomains(nextState.hiddenDomains);
+    overlay.setContextMenuMode(nextState.contextMenuMode);
     overlay.updateAppearance(nextState.appearance);
     const nextDoc = await hydratePaint(nextState);
     overlay.setPaintDocument(nextDoc);
