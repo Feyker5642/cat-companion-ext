@@ -1,0 +1,16 @@
+{
+  "name": "cat-companion-ext",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "18-bone 2.5D desktop & browser cat companion engine with Munchkin mode, 8 real coat patterns, 4-view 2D paint system, and 5 material overlays.",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tests/core.test.mjs",
+    "test:ext": "node tests/build_and_ext.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {}
+}

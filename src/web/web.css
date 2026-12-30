@@ -1,0 +1,328 @@
+/* 管什麼：免安裝網頁試玩與展示頁樣式（承襲溫暖工作台紙色、零冗餘廣告腔、內嵌完整三欄塗裝工作室）。
+   誰呼叫：dist/web/index.html（與 studio.css 搭配載入）。
+   關鍵數值：內容最大寬度 1360px、上方 Hero 聚焦單一主按鈕與即時互動列、底部預留活貓漫步安全留白。 */
+
+.web-body {
+  margin: 0;
+  background: var(--st-bg, #FAF7F2);
+  color: var(--st-ink, #1F1D24);
+  font-family: var(--st-font, "Segoe UI Variable Text", "Microsoft JhengHei UI", system-ui, sans-serif);
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+.web-page {
+  max-width: 1380px;
+  margin: 0 auto;
+  padding: 20px 18px 88px;
+}
+
+/* 精簡 Hero 區 */
+.web-hero {
+  background: var(--st-surface, #FFFFFF);
+  border: 1px solid var(--st-line, rgba(31, 29, 36, 0.09));
+  border-radius: 16px;
+  padding: 20px 22px 18px;
+  box-shadow: 0 1px 2px rgba(31, 29, 36, 0.04);
+}
+
+.web-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.web-hero-copy {
+  max-width: 44ic;
+}
+
+.web-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+
+.web-lead {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--st-ink-2, #5C5866);
+  text-wrap: pretty;
+}
+
+.web-hero-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.web-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: none;
+  background: var(--st-accent, #2B5CE6);
+  color: #FFFFFF;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.web-primary-btn:hover {
+  background: var(--st-accent-hover, #1E4BD0);
+}
+
+.web-primary-btn:focus-visible,
+.web-ghost-btn:focus-visible,
+.web-coat-btn:focus-visible,
+.web-seg-btn:focus-visible,
+.web-toy-btn:focus-visible {
+  outline: 2px solid var(--st-accent, #2B5CE6);
+  outline-offset: 2px;
+}
+
+.web-btn-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+.web-ghost-btn {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--st-line-strong, rgba(31, 29, 36, 0.16));
+  background: transparent;
+  color: var(--st-ink-2, #5C5866);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.web-ghost-btn:hover {
+  background: var(--st-subtle, #F3EFE8);
+  color: var(--st-ink, #1F1D24);
+}
+
+/* 即時試玩控制列 */
+.web-quickbar {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr 1.1fr;
+  gap: 18px;
+  margin-top: 18px;
+  align-items: end;
+}
+
+.web-quick-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.web-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.web-quick-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-ink-2, #5C5866);
+}
+
+.web-quick-value {
+  font-size: 12px;
+  color: var(--st-ink-3, #86818F);
+}
+
+.web-coat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 3px;
+}
+
+.web-coat-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 29, 36, 0.18);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.web-coat-btn:hover {
+  transform: scale(1.1);
+}
+
+.web-coat-btn.is-active {
+  box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--st-accent, #2B5CE6);
+}
+
+.web-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--st-subtle, #F3EFE8);
+  gap: 2px;
+}
+
+.web-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--st-ink-2, #5C5866);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 7px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.web-seg-btn.is-active {
+  background: var(--st-surface, #FFFFFF);
+  color: var(--st-ink, #1F1D24);
+  box-shadow: 0 1px 2px rgba(31, 29, 36, 0.1);
+}
+
+.web-toy-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.web-toy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--st-line, rgba(31, 29, 36, 0.09));
+  background: var(--st-subtle, #F3EFE8);
+  color: var(--st-ink, #1F1D24);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.web-toy-btn:hover {
+  background: var(--st-subtle-hover, #EAE3D8);
+}
+
+/* 內嵌工作室區塊 */
+.web-studio-sec {
+  margin-top: 20px;
+}
+
+/* 底部 3 步瀏覽器安裝說明 */
+.web-install {
+  margin-top: 24px;
+  background: var(--st-surface, #FFFFFF);
+  border: 1px solid var(--st-line, rgba(31, 29, 36, 0.09));
+  border-radius: 16px;
+  padding: 20px 22px;
+}
+
+.web-install-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.web-install-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.web-install-privacy {
+  margin: 0;
+  font-size: 12px;
+  color: var(--st-ink-2, #5C5866);
+}
+
+.web-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.web-step {
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+
+.web-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--st-subtle, #F3EFE8);
+  color: var(--st-ink, #1F1D24);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.web-step strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.3;
+  margin-bottom: 4px;
+}
+
+.web-step p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--st-ink-2, #5C5866);
+}
+
+.web-step code {
+  font-family: var(--st-mono, "Cascadia Code", Consolas, monospace);
+  font-size: 11px;
+  background: var(--st-subtle, #F3EFE8);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--st-ink, #1F1D24);
+}
+
+@media (max-width: 980px) {
+  .web-quickbar,
+  .web-steps {
+    grid-template-columns: 1fr;
+  }
+}

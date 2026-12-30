@@ -1,0 +1,20 @@
+# Dependencies & local caches
+node_modules/
+.npm/
+
+# Visual QA captures & temporary outputs
+qa_proof/
+*.log
+*.tmp
+*.bak
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

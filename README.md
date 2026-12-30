@@ -1,0 +1,70 @@
+# 貓咪桌寵伴侶 — 曼赤肯與 2D 塗裝工坊（cat-companion-ext）
+
+零外部依賴、純離線 Canvas 2D 的 18 骨瀏覽器活貓伴侶擴充功能（Chrome / Edge Manifest V3）與免安裝網頁塗裝工坊。預設主角為藍灰短腿曼赤肯「傑利」，可自由切換 8 款真實斑紋花色、標準腿／曼赤肯短腿體型、5 種毛質紋理，並在專業四視圖 2D 塗裝工作室親手畫出專屬貓咪。
+
+## 主要特色
+
+- **8 款真實斑紋花色（3D 骨骼跟隨）**：藍灰傑利、橘白虎斑、三花貓、賓士貓、美短銀虎斑、暹羅重點色、宇宙黑貓、奶油白貓，皆以 100% 實心純白刀模貼紙風格與寶石貓眼呈現。
+- **曼赤肯短腿即時切換**：四肢骨長精準縮至標準腿 `0.52×`、胸腹微圓潤、小碎跑步頻加速 `1.35×`，站／走／跑／坐／趴／伸懶腰四爪穩貼地線。
+- **左 2D 四視圖 ＋ 右 360° 互動塗裝工作室**：
+  - 支援 `front / left / right / back` 四個平面視圖繪製，右側 360° 轉盤舞台即時呈現。
+  - 解剖分區對位貼圖（頭耳、軀幹四肢、尾巴獨立投影）搭配 `4px` 鄰色外擴補色與跨角度柔邊羽化，雙眼與五官永遠清晰置於塗層之上。
+  - **6 種畫筆與輔助工具**：毛絨筆、噴槍、色塊、虎斑紋、5 款印章（愛心／星星／肉球／月亮／小魚）、底圖橡皮擦；內建分部位與容差油漆桶、吸管、左右鏡像對稱、輪廓鎖定與 30 步 Undo / Redo（`Ctrl+Z` / `Ctrl+Y`、`[` / `]` 調筆刷）。
+  - **5 種毛質紋理疊層**：蓬鬆短毛絨（`plush`）、絲絨柔光（`velvet`）、星塵亮粉（`stardust`）、毛線編織（`knit`）、純平貼紙（`sticker`），另可自訂耳型、眼型與 5 款配件（領結、墨鏡、土星環、圍巾）。
+  - 支援 6 個本機自訂槽位、外觀配方 JSON 匯出／匯入與透明背景貼紙 PNG 下載。
+- **6 套待機小劇場與互動道具**：自動輪播理毛、打哈欠、貓咪麵包、伸懶腰、盯空氣與翻肚睡姿；可隨時從工具列丟出紙箱、星塵蝴蝶或毛線球，也能直接嚕頭觸發呼嚕愛心，或切為「安靜模式」不干擾工作。
+- **公司電腦與隱私友善設計**：
+  - **零連網請求、零外部 CDN、零追蹤碼**，所有腳本與樣式全數離線自包含並符合嚴格 MV3 CSP（`script-src 'self'`）。
+  - 擴充權限最小化，**僅申請 `storage`**，不讀取網頁內容、不存取瀏覽紀錄或分頁網址清單。
+  - **視訊會議自動隱身**：預設於 Google Meet、Microsoft Teams、Zoom、Webex 網域自動隱藏浮層（支援自訂新增隱藏網域），任何頁面皆可按 `Alt+Shift+C` 一秒隱身或喚回。
+
+## Chrome / Edge 安裝方式（3 步驟）
+
+1. **準備擴充資料夾**：直接使用本專案的 `dist/extension/` 資料夾，或將 `dist/cat-companion-ext-v1.0.0.zip` 解壓縮到任意本機資料夾（根目錄即包含 `manifest.json`）。
+2. **開啟擴充功能管理頁**：在 Chrome 位址列輸入 `chrome://extensions`（Edge 輸入 `edge://extensions`），並開啟右上角「開發人員模式」。
+3. **載入未封裝項目**：點擊「載入未封裝項目」，選擇第 1 步的資料夾即可完成安裝；點擊瀏覽器工具列的傑利圖示可開關活貓、換花色、丟玩具或開啟完整塗裝工作室。
+
+## 免安裝網頁試玩版
+
+若想先不裝擴充直接體驗，以任意本機靜態伺服器提供 `dist/web/`（或直接開啟部署後的靜態站台），進入 `index.html` 即可在頁面上與藍灰傑利互動並完整使用內嵌塗裝工作室。
+
+## 本機開發、建置與測試
+
+需要 **Node.js >= 20**，專案**零第三方 npm 套件依賴**，無須執行 `npm install`：
+
+```bash
+# 重新打包 Chrome/Edge 擴充（dist/extension/）、網頁版（dist/web/）與商店包 ZIP
+npm run build
+
+# 執行核心 18 骨引擎、花色、塗裝、材質與會議網域單元測試（15 項）
+npm test
+
+# 執行 MV3 合規、CSP／零外部請求掃描、ZIP 無損解壓與儲存層測試（6 項）
+npm run test:ext
+```
+
+## 專案結構
+
+```text
+src/
+  core/        # 18 骨動作 clips、曼赤肯投影 rig、8 花色 coats、5 材質 materials、四視圖塗裝 paintSystem、著色器 renderer、網頁浮層 companionRuntime
+  shared/      # Chrome storage.local 與網頁 localStorage 統一儲存層 storageAdapter
+  studio/      # 2D 畫布、360° 互動舞台、2D 調色盤與共用塗裝工作室主控
+  extension/   # Manifest V3 manifest.json、content.js、336px popup 與獨立工作室頁
+  web/         # 免安裝網頁試玩版與內嵌工作室入口
+tools/
+  build.mjs           # 零依賴 ESM→IIFE 打包與標準 PKZIP 產生器
+  generate_icons.mjs  # 16/32/48/128px PNG 圖示產生器
+  capture_qa.mjs      # Playwright 真實 Chromium 視覺與互動驗收腳本
+tests/
+  core.test.mjs          # 核心物理、塗裝與隱身邏輯單元測試
+  build_and_ext.test.mjs # 建置產物、MV3 權限、CSP 與 ZIP 驗證測試
+dist/
+  extension/                 # 可直接載入 Chrome / Edge 的已建置擴充
+  web/                       # 可直接部署的靜態網頁試玩版
+  cat-companion-ext-v1.0.0.zip # 商店／分享用標準封裝 ZIP
+```
+
+## 授權
+
+本專案採用 [MIT License](LICENSE) 釋出。

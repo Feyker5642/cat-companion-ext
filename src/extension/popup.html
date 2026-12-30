@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>貓咪桌寵伴侶</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="pop-root">
+      <header class="pop-head">
+        <div class="pop-avatar-wrap">
+          <canvas id="pop-cat-canvas" class="pop-avatar" width="112" height="112" aria-label="貓咪即時頭像預覽"></canvas>
+        </div>
+        <div class="pop-identity">
+          <h1 id="pop-cat-name" class="pop-name">傑利</h1>
+          <p id="pop-status-text" class="pop-status">陪伴中 · Alt+Shift+C 快切</p>
+        </div>
+        <button
+          id="pop-enabled-toggle"
+          class="pop-switch"
+          type="button"
+          role="switch"
+          aria-checked="true"
+          aria-label="切換顯示或隱身貓咪"
+        >
+          <span class="pop-switch-thumb"></span>
+        </button>
+      </header>
+
+      <section class="pop-section" aria-label="體型與互動狀態">
+        <div class="pop-seg-grid">
+          <div class="pop-seg" role="group" aria-label="腿長體型">
+            <button type="button" class="pop-seg-btn" data-body="standard">標準腿</button>
+            <button type="button" class="pop-seg-btn" data-body="munchkin">短腿曼赤肯</button>
+          </div>
+          <div class="pop-seg" role="group" aria-label="互動活力">
+            <button type="button" class="pop-seg-btn" data-mood="lively">活潑</button>
+            <button type="button" class="pop-seg-btn" data-mood="quiet">安靜</button>
+          </div>
+        </div>
+
+        <div class="pop-slider-row">
+          <label for="pop-scale" class="pop-label">體型大小</label>
+          <span id="pop-scale-val" class="pop-num">100%</span>
+        </div>
+        <input id="pop-scale" class="pop-range" type="range" min="65" max="135" step="5" value="100" />
+      </section>
+
+      <section class="pop-section" aria-label="快速花色與自訂槽位">
+        <div class="pop-label-row">
+          <span class="pop-label">快速花色</span>
+          <span id="pop-coat-name" class="pop-muted">藍灰傑利</span>
+        </div>
+        <div id="pop-coat-list" class="pop-coat-row"></div>
+        <div id="pop-slots-wrap" class="pop-slots-wrap is-hidden">
+          <span class="pop-sub-label">我的自訂槽位</span>
+          <div id="pop-slots-list" class="pop-slots-row"></div>
+        </div>
+      </section>
+
+      <section class="pop-section" aria-label="頁面互動玩具">
+        <div class="pop-label-row">
+          <span class="pop-label">丟玩具到目前分頁</span>
+          <span id="pop-toy-feedback" class="pop-muted"></span>
+        </div>
+        <div id="pop-toy-row" class="pop-toy-row"></div>
+      </section>
+
+      <section class="pop-section pop-cta-sec">
+        <button id="pop-open-studio" type="button" class="pop-primary-btn">
+          <span id="pop-studio-ico" class="pop-btn-ico"></span>
+          <span>打開專業塗裝工作室</span>
+        </button>
+      </section>
+
+      <details class="pop-details">
+        <summary class="pop-summary">
+          <span>視訊會議自動隱身設定</span>
+          <span id="pop-meeting-state" class="pop-muted">已開啟</span>
+        </summary>
+        <div class="pop-details-body">
+          <label class="pop-check-row">
+            <input id="pop-autohide-check" type="checkbox" checked />
+            <span>開啟 Meet / Teams / Zoom / Webex 時自動躲藏</span>
+          </label>
+          <div id="pop-default-domains" class="pop-domain-chips"></div>
+          <form id="pop-domain-form" class="pop-domain-form">
+            <input
+              id="pop-domain-input"
+              class="pop-domain-input"
+              type="text"
+              placeholder="新增自訂隱藏網域（例：erp.corp.com）"
+              autocomplete="off"
+            />
+            <button type="submit" class="pop-small-btn">新增</button>
+          </form>
+          <div id="pop-custom-domains" class="pop-domain-chips"></div>
+        </div>
+      </details>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

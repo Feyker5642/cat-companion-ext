@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>貓咪桌寵伴侶 — 曼赤肯活貓與 2D 塗裝工坊</title>
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="web.css" />
+  </head>
+  <body class="web-body">
+    <div class="web-page">
+      <header class="web-hero">
+        <div class="web-hero-top">
+          <div class="web-hero-copy">
+            <h1 class="web-title">貓咪桌寵伴侶</h1>
+            <p class="web-lead">18 骨短腿曼赤肯與四視圖 2D 塗裝工坊。現在移動滑鼠就能和畫面上的藍灰傑利互動，畫完按套用立刻換裝。</p>
+          </div>
+          <div class="web-hero-cta">
+            <button id="web-jump-studio" type="button" class="web-primary-btn">
+              <span id="web-cta-ico" class="web-btn-ico"></span>
+              <span>開啟 2D 塗裝工作室</span>
+            </button>
+            <button id="web-toggle-cat" type="button" class="web-ghost-btn" aria-pressed="true">隱藏本頁活貓</button>
+          </div>
+        </div>
+
+        <div class="web-quickbar" aria-label="即時體驗控制列">
+          <div class="web-quick-block">
+            <div class="web-quick-head">
+              <span class="web-quick-label">8 款真實花色</span>
+              <span id="web-active-coat" class="web-quick-value">藍灰傑利</span>
+            </div>
+            <div id="web-coat-row" class="web-coat-row"></div>
+          </div>
+
+          <div class="web-quick-block">
+            <span class="web-quick-label">體型即時對比</span>
+            <div class="web-seg" role="group" aria-label="體型切換">
+              <button type="button" class="web-seg-btn" data-web-body="standard">標準腿</button>
+              <button type="button" class="web-seg-btn" data-web-body="munchkin">短腿曼赤肯</button>
+            </div>
+          </div>
+
+          <div class="web-quick-block">
+            <span class="web-quick-label">丟玩具試玩</span>
+            <div id="web-toy-row" class="web-toy-row"></div>
+          </div>
+        </div>
+      </header>
+
+      <section id="studio-section" class="web-studio-sec" aria-label="2D 貓咪塗裝工作室">
+        <div id="web-studio-root"></div>
+      </section>
+
+      <footer class="web-install" aria-label="瀏覽器擴充安裝說明">
+        <div class="web-install-head">
+          <h2 class="web-install-title">裝進 Chrome／Edge 瀏覽器</h2>
+          <p class="web-install-privacy">零連網請求 · 僅本機 storage 權限 · 視訊會議自動隱身（Alt+Shift+C 快切）</p>
+        </div>
+        <ol class="web-steps">
+          <li class="web-step">
+            <span class="web-step-num">1</span>
+            <div>
+              <strong>解壓縮擴充包</strong>
+              <p>將 <code>cat-companion-ext-v1.0.0.zip</code> 解壓到本機任意資料夾（內含 <code>manifest.json</code>）。</p>
+            </div>
+          </li>
+          <li class="web-step">
+            <span class="web-step-num">2</span>
+            <div>
+              <strong>開啟擴充功能管理頁</strong>
+              <p>Chrome 前往 <code>chrome://extensions</code>，Edge 前往 <code>edge://extensions</code>，打開「開發人員模式」。</p>
+            </div>
+          </li>
+          <li class="web-step">
+            <span class="web-step-num">3</span>
+            <div>
+              <strong>載入未封裝項目</strong>
+              <p>選擇剛解壓的資料夾即可在所有網頁見到活貓，並隨時透過工具列圖示與工作室自訂花色。</p>
+            </div>
+          </li>
+        </ol>
+      </footer>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>

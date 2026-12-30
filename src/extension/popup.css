@@ -1,0 +1,452 @@
+/* 管什麼：Chrome／Edge 擴充 336px 精巧彈窗樣式（溫暖奶油紙白 #FAF7F2、暖炭字 #1F1D24、靜謐鈷藍焦點、零分隔線雜訊）。
+   誰呼叫：popup.html。
+   關鍵數值：寬度固定 336px，群組內緊外鬆（6px vs 16px），同心圓角 10px / 7px。 */
+
+:root {
+  --pop-bg: #FAF7F2;
+  --pop-surface: #FFFFFF;
+  --pop-subtle: #F2EDE4;
+  --pop-subtle-hover: #E8E0D4;
+  --pop-ink: #1F1D24;
+  --pop-ink-2: #5C5866;
+  --pop-ink-3: #86818F;
+  --pop-line: rgba(31, 29, 36, 0.09);
+  --pop-line-strong: rgba(31, 29, 36, 0.16);
+  --pop-accent: #2B5CE6;
+  --pop-accent-hover: #1E4BD0;
+  --pop-accent-soft: rgba(43, 92, 230, 0.1);
+  --pop-font: "Segoe UI Variable Text", "Microsoft JhengHei UI", "PingFang TC", "Noto Sans TC", system-ui, -apple-system, sans-serif;
+  --pop-mono: "Cascadia Code", "Consolas", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  width: 336px;
+  background: var(--pop-bg);
+  color: var(--pop-ink);
+  font-family: var(--pop-font);
+  font-size: 13px;
+  line-height: 1.4;
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--pop-accent);
+  outline-offset: 2px;
+}
+
+.pop-root {
+  padding: 14px 14px 12px;
+}
+
+/* 頂部即時頭像＋名稱＋開關 */
+.pop-head {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.pop-avatar-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--pop-surface);
+  border: 1px solid var(--pop-line);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pop-avatar {
+  width: 56px;
+  height: 56px;
+  display: block;
+}
+
+.pop-identity {
+  min-width: 0;
+}
+
+.pop-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pop-status {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--pop-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pop-switch {
+  width: 44px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  padding: 3px;
+  background: rgba(31, 29, 36, 0.2);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  transition: background-color 150ms ease;
+}
+
+.pop-switch[aria-checked="true"] {
+  background: var(--pop-accent);
+}
+
+.pop-switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 150ms ease;
+}
+
+.pop-switch[aria-checked="true"] .pop-switch-thumb {
+  transform: translateX(20px);
+}
+
+/* 區段間距（內緊外鬆，零分隔線） */
+.pop-section {
+  margin-top: 16px;
+}
+
+.pop-label-row,
+.pop-slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.pop-slider-row {
+  margin-top: 12px;
+}
+
+.pop-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pop-ink-2);
+}
+
+.pop-sub-label {
+  display: block;
+  font-size: 11px;
+  color: var(--pop-ink-3);
+  margin: 10px 0 6px;
+}
+
+.pop-muted {
+  font-size: 11px;
+  color: var(--pop-ink-3);
+}
+
+.pop-num {
+  font-size: 12px;
+  font-family: var(--pop-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--pop-ink-2);
+}
+
+/* 體型／狀態雙段鈕 */
+.pop-seg-grid {
+  display: grid;
+  grid-template-columns: 1.38fr 1fr;
+  gap: 8px;
+}
+
+.pop-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--pop-subtle);
+  gap: 2px;
+}
+
+.pop-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--pop-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 6px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pop-seg-btn.is-active {
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  box-shadow: 0 1px 2px rgba(31, 29, 36, 0.1);
+}
+
+.pop-range {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--pop-accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+/* 8 款真實花色圓形色票（外圈預留 3px 呼吸空間避免藍色選中環貼邊） */
+.pop-coat-row {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  padding: 3px;
+}
+
+.pop-coat-btn {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 29, 36, 0.18);
+  padding: 0;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.pop-coat-btn:hover {
+  transform: scale(1.1);
+}
+
+.pop-coat-btn.is-active {
+  box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 4px var(--pop-accent);
+}
+
+.pop-slots-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pop-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--pop-line);
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pop-slot-pill.is-active {
+  border-color: rgba(43, 92, 230, 0.45);
+  background: var(--pop-accent-soft);
+  color: var(--pop-accent);
+  font-weight: 600;
+}
+
+.pop-slot-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 29, 36, 0.18);
+}
+
+/* 玩具互動列 */
+.pop-toy-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.pop-toy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--pop-line);
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.pop-toy-btn:hover {
+  background: var(--pop-subtle);
+  border-color: var(--pop-line-strong);
+}
+
+.pop-toy-btn:active {
+  transform: translateY(1px);
+}
+
+/* 唯一實心主按鈕 */
+.pop-primary-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  border-radius: 10px;
+  border: none;
+  background: var(--pop-accent);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.pop-primary-btn:hover {
+  background: var(--pop-accent-hover);
+}
+
+.pop-btn-ico {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 折疊會議自動隱身設定 */
+.pop-details {
+  margin-top: 14px;
+  border-radius: 10px;
+  background: var(--pop-subtle);
+  padding: 8px 10px;
+}
+
+.pop-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pop-ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.pop-summary::-webkit-details-marker {
+  display: none;
+}
+
+.pop-details-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pop-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--pop-ink);
+  cursor: pointer;
+}
+
+.pop-check-row input {
+  margin-top: 2px;
+  accent-color: var(--pop-accent);
+}
+
+.pop-domain-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pop-domain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--pop-surface);
+  border: 1px solid var(--pop-line);
+  font-family: var(--pop-mono);
+  font-size: 11px;
+  color: var(--pop-ink-2);
+}
+
+.pop-domain-del {
+  border: none;
+  background: transparent;
+  color: var(--pop-ink-3);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.pop-domain-del:hover {
+  color: #C53838;
+}
+
+.pop-domain-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.pop-domain-input {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--pop-line-strong);
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  font-size: 12px;
+}
+
+.pop-small-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--pop-line-strong);
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pop-small-btn:hover {
+  background: var(--pop-subtle-hover);
+}
+
+.is-hidden {
+  display: none !important;
+}
