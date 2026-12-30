@@ -1,4 +1,4 @@
-# 貓咪桌寵伴侶（cat-companion-ext v1.5.0）商店上架與提審指南
+# 貓咪桌寵伴侶（cat-companion-ext v1.5.1）商店上架與提審指南
 
 本指南整理 **Microsoft Edge Add-ons（免費 $0，支援不公開連結給家人一鍵安裝）** 與 **Chrome Web Store（支援 Unlisted 不公開連結）** 提審所需全部照貼欄位、隱私權核對答案與素材對照表，照貼即可 3 分鐘送審。
 
@@ -8,7 +8,7 @@
 
 | 商店欄位 | 本專案對應檔案 | 像素規格 | 備註 |
 | --- | --- | --- | --- |
-| 擴充套件封裝包（Package） | `store_assets/cat-companion-ext-v1.5.0.zip`（同 `dist/`） | ZIP（根目錄含 `manifest.json`） | Manifest V3，權限僅 `storage` |
+| 擴充套件封裝包（Package） | `store_assets/cat-companion-ext-v1.5.1.zip`（同 `dist/`） | ZIP（根目錄含 `manifest.json`） | Manifest V3，權限僅 `storage` |
 | Edge Add-ons Logo | `store_assets/edge_logo_300x300.png` | `300 × 300` PNG | Edge 後台「商店標誌」必填 |
 | Chrome Web Store 圖示 | `store_assets/chrome_icon_128x128.png` | `128 × 128` PNG | 與擴充內建圖示一致 |
 | 小型宣傳磚（Small Promo Tile） | `store_assets/promo_small_440x280.png` | `440 × 280` PNG | Chrome 必填／Edge 選填宣傳磚 |
@@ -57,7 +57,7 @@
 • 8 款真實斑紋花色：藍灰傑利、橘白虎斑、三花貓、賓士貓、美短銀虎斑、暹羅重點色、宇宙黑貓、奶油白貓。
 • 體型與毛長自由配：一鍵切換「標準腿／短腿曼赤肯」，搭配 5 款毛長與質感（柔順短毛、毛茸茸、蓬鬆長毛、星塵亮粉、手作毛線）、6 款球面平衡眼型、3 款耳型與 5 款可愛配件。
 • 左 2D 四視圖 ＋ 右 360° 塗裝工作室：支援正面／左面／右面／背面 2D 畫布繪製，毛絨筆、噴槍、色塊、虎斑紋、印章、油漆桶與對稱鏡像齊全，畫完即時 360° 旋轉預覽並套用到全部網頁。
-• 軟 Q 貓肉掌互動與活貓同步反應：支援純 Canvas 多點彈簧軟墊變形、體積守恆鼓脹、拖曳揉捏回彈、8 花色真實肉球色（含三花／賓士花豆）、輕掃肉球開花與長按亮出圓頭小指甲（可選靜音純 Web Audio 柔音），旁邊活貓即時同步看游標、瞇眼臉紅與呼嚕。
+• 軟 Q 貓肉掌互動與活貓同步反應：支援單顆肉球肌肉隔離與溫柔 3D 沉毛堆壓深、單顆專屬 Q 彈回彈、8 花色真實肉球色（含三花／賓士花豆）、長按中間大掌墊自然張指開花與超時微探可愛小指甲（可選靜音純 Web Audio 柔音），旁邊活貓即時同步看游標、瞇眼臉紅與呼嚕。
 • 貼玻璃壓扁擊掌與極簡互動選單：雙擊活貓或右鍵點「擊掌」可觸發貼玻壓扁擊掌與淡霧掌印；右鍵點貓／Alt+右鍵喚出精簡伸爪選單，空白處預設保留原生工作右鍵。
 • 工作與隱私友善：完全零連網請求、零追蹤器，僅申請最小化 storage 本機儲存權限；預設於 Google Meet、Microsoft Teams、Zoom、Webex 視訊會議自動隱身，任何頁面可按 Alt+Shift+C 一秒切換顯示。
 ```
@@ -105,7 +105,7 @@ Key Features:
 ### 方案 A：Microsoft Edge Add-ons（免費 $0，推薦傳不公開連結給家人 1 鍵安裝）
 
 1. **登入開發者中心**：前往 [Microsoft Partner Center — Edge Add-ons](https://partner.microsoft.com/dashboard/microsoftedge/)，以個人 Microsoft 帳號免費註冊開發者（$0 免註冊費）。
-2. **建立新擴充套件**：點 **Create new extension**，上傳 `store_assets/cat-companion-ext-v1.5.0.zip`（系統會自動讀取 `manifest.json` 的 `v1.5.0` 與權限 `storage`）。
+2. **建立新擴充套件**：點 **Create new extension**，上傳 `store_assets/cat-companion-ext-v1.5.1.zip`（系統會自動讀取 `manifest.json` 的 `v1.5.1` 與權限 `storage`）。
 3. **設定可見度（Availability）**：
    - 若只想傳給家人與朋友 1 鍵安裝：可見度選 **Hidden（隱藏／不公開連結）**，不會出現在公開搜尋，但拿到網址的人都能直接按「取得」1 鍵安裝並自動接收後續更新！
    - 若想公開上架給所有人：選 **Public**。
@@ -118,7 +118,7 @@ Key Features:
 ### 方案 B：Chrome Web Store（一次性開發者費 $5，支援 Unlisted 不公開連結）
 
 1. **登入開發者後台**：前往 [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole)（首次註冊需繳一次性的 US$5 開發者費用）。
-2. **上傳封裝包**：點 **New Item**，上傳 `store_assets/cat-companion-ext-v1.5.0.zip`。
+2. **上傳封裝包**：點 **New Item**，上傳 `store_assets/cat-companion-ext-v1.5.1.zip`。
 3. **Store Listing 分頁**：
    - 照貼繁中或英文詳細說明、分類選 **Entertainment / Fun**。
    - 上傳 `store_assets/chrome_icon_128x128.png`（`128×128`）、`store_assets/promo_small_440x280.png`（`440×280`）與 4 張 `store_assets/screenshot_*_1280x800.png`（`1280×800`）。

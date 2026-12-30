@@ -31,7 +31,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const DIST_EXT = path.join(ROOT, "dist", "extension");
 const DIST_WEB = path.join(ROOT, "dist", "web");
-const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.5.0.zip");
+const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.5.1.zip");
 
 let passed = 0;
 let failed = 0;
@@ -110,7 +110,7 @@ await test("dist/extension/manifest.json 合法 MV3、權限嚴格僅含 ['stora
   const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 
   assert.equal(m.manifest_version, 3);
-  assert.equal(m.version, "1.5.0", "manifest version 須為 1.5.0");
+  assert.equal(m.version, "1.5.1", "manifest version 須為 1.5.1");
   assert.deepEqual(m.permissions, ["storage"], "permissions 必須嚴格只含 ['storage']");
   assert.equal(m.host_permissions, undefined, "禁止申請 host_permissions");
   assert.equal(m.optional_permissions, undefined, "禁止申請多餘 optional_permissions");
@@ -234,13 +234,13 @@ await test("dist/web/index.html、privacy.html 與下載 ZIP 資源完整存在�
       assert.ok(fs.existsSync(path.join(DIST_WEB, ref)), `dist/web/${pageName} 缺少站內連結目標：${ref}`);
     }
   }
-  const webZip = path.join(DIST_WEB, "downloads", "cat-companion-ext-v1.5.0.zip");
-  assert.ok(fs.existsSync(webZip), "缺少 dist/web/downloads/cat-companion-ext-v1.5.0.zip");
+  const webZip = path.join(DIST_WEB, "downloads", "cat-companion-ext-v1.5.1.zip");
+  assert.ok(fs.existsSync(webZip), "缺少 dist/web/downloads/cat-companion-ext-v1.5.1.zip");
   assert.ok(fs.readFileSync(webZip).equals(fs.readFileSync(ZIP_PATH)), "網頁下載 ZIP 與 dist 主 ZIP 位元不一致");
 });
 
-await test("dist/cat-companion-ext-v1.5.0.zip 可無損解壓、總容量 < 950 KB、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
-  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.5.0.zip");
+await test("dist/cat-companion-ext-v1.5.1.zip 可無損解壓、總容量 < 950 KB、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
+  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.5.1.zip");
   const zipBuf = fs.readFileSync(ZIP_PATH);
   assert.ok(zipBuf.length < 950 * 1024, `ZIP 封裝包應小於 950 KB，實得 ${(zipBuf.length / 1024).toFixed(1)} KB`);
   const extracted = parseAndExtractZip(zipBuf);

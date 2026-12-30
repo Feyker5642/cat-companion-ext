@@ -1,6 +1,6 @@
-// 管什麼：照片級去背雙圖透明貓肉掌軟 Q 互動引擎（24×24 單顆肉球肌肉隔離高阻尼物理 ζ≈0.735、按壓時間→真實類比下壓深度與等比例回彈／微血管回血、逐像素 3D 表面法線凹陷重打光、雙圖對位光學變形 Spready Toes 與對位小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
-// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v15.mjs。
-// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；四段類比力度 0–130ms（輕點）/130–480ms（中壓）/480–1130ms（深壓泛白）/1.13s 微顫與 >1.35s 張指亮爪。
+// 管什麼：照片級去背雙圖透明貓肉掌軟 Q 互動引擎（24×24 單顆肉球肌肉隔離＋單顆專屬 Q 彈回彈 ζ≈0.43、溫柔 3D 沉毛堆壓深與高毛緣環狀立體毛影重打光、長按中間大掌墊自然開花反射 Rest ⇄ Spready Toes 與對位小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
+// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v151.mjs。
+// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；溫柔軟底深度 0–130ms（輕點 -3%）→ 0.55–0.65s 軟底飽和（-7%、blanch<=0.16）；長按大掌墊 >0.22s 自然開花、放開順勢合掌；1.13s 微顫與 >1.35s 微探可愛小指甲。
 
 import { resolveCoat } from "./coats.js";
 import { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BOUNDS, PAW_SPREADY_ASSETS } from "./pawAssets.js";
@@ -17,6 +17,7 @@ import {
   drawTactileShadingOverlay,
   drawWarpedPawMesh,
   getInterpolatedBeanGeometry,
+  measureBeanRadialScale,
   sampleWarpedPoint,
   stepPawMesh,
 } from "./pawMeshWarp.js";
@@ -32,6 +33,10 @@ import {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0 || 1e-6), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const TAU = Math.PI * 2;
 
 export const PAW_STAGE_W = 320;
@@ -40,6 +45,7 @@ export const PAW_DRAW_X = 4;
 export const PAW_DRAW_Y = 14;
 export const PAW_DRAW_W = 312;
 export const PAW_DRAW_H = 312;
+export const PALM_BLOOM_DELAY_SEC = 0.22;
 export const CLAW_WARN_SEC = 1.13;
 export const CLAW_OUT_SEC = 1.35;
 export const SPREADY_DEG = 17;
@@ -52,6 +58,7 @@ export {
   ensurePawAssetsLoaded,
   getRecoloredPawCanvas,
   getRecoloredSpreadyPawCanvas,
+  measureBeanRadialScale,
   resolvePawColorSpec,
 };
 
@@ -220,14 +227,10 @@ export function createPawPhysicsState() {
       velX: 0,
       velY: 0,
     },
-    strokeTracker: {
-      toes: new Set(),
-      windowTimer: 0,
-    },
     pressHoldSec: 0,
     currentForce: 0,
     lastPeakForce: 0,
-    palmPullBloomed: false,
+    palmBloomFired: false,
     bloomTimer: 0,
     bloomAmount: 0,
     bloomVel: 0,
@@ -283,30 +286,8 @@ export function isPointOnPawSilhouette(x, y, bloomAmount = 0) {
   return p.y >= 244 && p.y <= 496 && Math.abs(p.x - 256) <= wristHalfW;
 }
 
-function registerToeStroke(state, toeId, isPressing = false) {
-  if (!toeId || !toeId.startsWith("toe")) return false;
-  state.strokeTracker.windowTimer = 1.65;
-  state.strokeTracker.toes.add(toeId);
-  // 輕壓滑過 2 顆趾豆（或懸停輕掃 3 顆趾豆）即可順手觸發真實張開手指！
-  const threshold = isPressing ? 2 : 3;
-  if (state.strokeTracker.toes.size >= threshold) {
-    state.strokeTracker.toes.clear();
-    state.bloomTimer = Math.max(state.bloomTimer, 2.15);
-    state.ripples.push({
-      x: state.palm.cx,
-      y: state.palm.cy - 20,
-      r: 22,
-      maxR: 146,
-      life: 0.92,
-      maxLife: 0.92,
-      kind: "bloom",
-    });
-    return true;
-  }
-  return false;
-}
-
-export function triggerSpreadyToes(state, duration = 2.15) {
+// 右側開花圓鈕手動觸發（優雅張開約 2 秒後順勢合回閉掌）
+export function triggerSpreadyToes(state, duration = 2.0) {
   state.bloomTimer = Math.max(state.bloomTimer, duration);
   state.ripples.push({
     x: state.palm.cx,
@@ -319,14 +300,14 @@ export function triggerSpreadyToes(state, duration = 2.15) {
   });
 }
 
-// 鬆手平穩記憶回彈（徹底移除 v1.4.0 瘋狂果凍反踢！）
+// 單顆肉球專屬 Q 彈飽滿回彈（搭配 ζ ≈ 0.43 讓放開該顆肉球輕快飽滿浮回！）
 function applyReleaseSoftRebound(pad) {
   for (const pt of pad.points) {
-    pt.vx *= 0.30;
-    pt.vy *= 0.30;
+    pt.vx = pt.vx * 0.42 - pt.dx * 8.5;
+    pt.vy = pt.vy * 0.42 - pt.dy * 8.5;
   }
-  pad.ovx *= 0.35;
-  pad.ovy *= 0.35;
+  pad.ovx *= 0.48;
+  pad.ovy *= 0.48;
 }
 
 export function pointerDownPaw(state, x, y) {
@@ -349,7 +330,7 @@ export function pointerDownPaw(state, x, y) {
   state.holdPadId = p.activePadId;
   state.pressHoldSec = 0;
   state.currentForce = hit ? computeAnalogForce(0) : 0;
-  state.palmPullBloomed = false;
+  state.palmBloomFired = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   state.clawActive = false;
@@ -364,33 +345,26 @@ export function pointerDownPaw(state, x, y) {
     hit.targetPressure = initForce;
     hit.peakForce = initForce;
 
-    // 輕觸瞬間僅給微弱軟肉初接觸感，真正壓深隨按住時間漸進下沉！
+    // 輕觸瞬間溫柔微沉初接觸感（無放大感外爆）
     for (const pt of hit.points) {
-      const dist = Math.hypot(pt.rx - hit.pressLocalX, pt.ry - hit.pressLocalY);
-      const nearContact = Math.exp(-Math.pow(dist / (Math.min(hit.rx, hit.ry) * 0.62), 2));
-      const indent = nearContact * 6;
-      const sideBulge = (1 - nearContact * 0.55) * 9;
-      pt.vx += pt.nx * (sideBulge - indent);
-      pt.vy += pt.ny * (sideBulge - indent);
+      pt.vx -= pt.nx * 5.5;
+      pt.vy -= pt.ny * 5.5;
     }
 
-    // 同步注入嚴格隔離於該顆肉球肌肉的微初觸衝量（0 全掌果凍擴散！）
+    // 同步注入嚴格隔離於該顆肉球肌肉的 3D 初沉微衝量（0 全掌串擾！）
     const curGeom = getInterpolatedBeanGeometry(hit.assetId, state.effectiveBloom || 0);
     const restMeta = PAW_BEAN_LAYERS[hit.assetId] || PAW_BEAN_LAYERS.main;
-    const restPtX = restMeta.cx + clamp(pt512.x - curGeom.cx, -curGeom.rx * 0.85, curGeom.rx * 0.85);
-    const restPtY = restMeta.cy + clamp(pt512.y - curGeom.cy, -curGeom.ry * 0.85, curGeom.ry * 0.85);
+    const restPtX = restMeta.cx + clamp(pt512.x - curGeom.cx, -curGeom.rx * 0.72, curGeom.rx * 0.72);
+    const restPtY = restMeta.cy + clamp(pt512.y - curGeom.cy, -curGeom.ry * 0.72, curGeom.ry * 0.72);
     state.mesh.pressX = restPtX;
     state.mesh.pressY = restPtY;
     applyMeshSquishImpulse(state.mesh, restPtX, restPtY, hit.id, 0.28);
 
     state.ripples.push({ x, y, r: 5, maxR: 28, life: 0.34, maxLife: 0.34, kind: "touch" });
-    if (hit.kind === "toe" && registerToeStroke(state, hit.id, true)) {
-      events.push("bloom");
-    }
     events.push("squish");
   } else if (isPointOnPawSilhouette(x, y, state.effectiveBloom || 0)) {
     // 輕按毛皮區僅極小局部柔感，絕不震動肉球與手腕
-    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 28, 0.22);
+    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 28, 0.20);
   }
   return events;
 }
@@ -410,15 +384,9 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
 
   const events = [];
   const hit = findHitPad(state, x, y, 8);
-  const prevHover = p.hoverPadId;
   p.hoverPadId = hit ? hit.id : null;
 
-  if (hit && hit.kind === "toe" && hit.id !== prevHover) {
-    if (registerToeStroke(state, hit.id, p.down)) {
-      events.push("bloom");
-    }
-  }
-
+  // v1.5.1：徹底拔除滑過 2/3 顆趾豆與掌心下拉 16px 誤觸開花！僅保留長按中間大掌墊自然開花與右側圓鈕手動點看。
   if (p.down) {
     const moveDist = Math.hypot(dx, dy);
     if (hit && hit.id !== p.activePadId && moveDist > 1.5) {
@@ -431,6 +399,7 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
       p.lastPadId = hit.id;
       state.holdPadId = hit.id;
       state.pressHoldSec = 0;
+      state.palmBloomFired = false;
       state.holdDuration = 0;
       state.clawWarn = false;
       if (state.clawActive) {
@@ -438,14 +407,6 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
         events.push("claw_in");
       }
       events.push("squish");
-    }
-
-    // 順手開花手勢 2：按住大掌墊輕輕往下微拉（dy >= 16px）就像幫貓咪撐開掌心，立刻開出真實張指開花！
-    if (p.activePadId === "palm" && !state.palmPullBloomed && y - p.downY >= 16) {
-      state.palmPullBloomed = true;
-      state.holdDuration = 0;
-      triggerSpreadyToes(state, 2.25);
-      events.push("bloom");
     }
 
     const pt512 = stageToPhoto(x, y);
@@ -457,12 +418,12 @@ export function pointerMovePaw(state, x, y, dtHint = 0.016) {
     const activePad = state.pads.find((pd) => pd.id === p.activePadId);
     if (activePad) {
       const loc = worldToPadLocal(activePad, x, y);
-      activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.9, activePad.rx * 0.9);
-      activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.9, activePad.ry * 0.9);
+      activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.85, activePad.rx * 0.85);
+      activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.85, activePad.ry * 0.85);
 
-      const shearLim = activePad.kind === "palm" ? 6.5 : 4.8;
-      activePad.ovx += clamp(dx * 8.5, -110, 110);
-      activePad.ovy += clamp(dy * 8.5, -110, 110);
+      const shearLim = activePad.kind === "palm" ? 6.0 : 4.4;
+      activePad.ovx += clamp(dx * 7.8, -100, 100);
+      activePad.ovy += clamp(dy * 7.8, -100, 100);
       activePad.ox = clamp(activePad.ox, -shearLim, shearLim);
       activePad.oy = clamp(activePad.oy, -shearLim, shearLim);
 
@@ -492,7 +453,7 @@ export function pointerUpPaw(state) {
   state.holdPadId = null;
   state.pressHoldSec = 0;
   state.currentForce = 0;
-  state.palmPullBloomed = false;
+  state.palmBloomFired = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   if (state.clawActive) {
@@ -509,24 +470,11 @@ export function pointerLeavePaw(state) {
   return events;
 }
 
-// 步進全部肉球控制點與 24×24 單顆肌肉隔離網格物理（按壓時間→類比深度＋等比例記憶回彈）
+// 步進全部肉球控制點與 24×24 單顆肌肉隔離網格物理（溫柔 3D 沉毛堆＋單顆 Q 彈回彈 ζ≈0.43＋長按大掌墊自然開花反射）
 export function stepPawPhysics(state, rawDt) {
   const dt = clamp(rawDt, 0.001, 0.033);
   state.time += dt;
   const events = [];
-
-  if (state.strokeTracker.windowTimer > 0) {
-    state.strokeTracker.windowTimer = Math.max(0, state.strokeTracker.windowTimer - dt);
-    if (state.strokeTracker.windowTimer === 0) state.strokeTracker.toes.clear();
-  }
-
-  if (state.bloomTimer > 0) {
-    state.bloomTimer = Math.max(0, state.bloomTimer - dt);
-  }
-  const targetBloom = state.bloomTimer > 0 ? 1 : 0;
-  // 平滑高阻尼開花節奏（張開有肌腱拉扯張力、收合溫和回原位不抖動）
-  state.bloomVel += ((targetBloom - state.bloomAmount) * 115 - state.bloomVel * 17.5) * dt;
-  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.06);
 
   if (state.pointer.down && state.holdPadId) {
     state.pressHoldSec += dt;
@@ -548,6 +496,37 @@ export function stepPawPhysics(state, rawDt) {
     state.clawWarn = false;
     state.clawActive = false;
   }
+
+  // 長按中間大掌墊（> 0.22s）自然開花反射：隨按壓溫柔撐開四趾、放開順勢優雅合回閉掌！
+  // 單點／長按 4 顆小趾豆（toe0..toe3）絕不誤觸張開（僅 >1.35s 亮小指甲時柔和微帶半開）。
+  const isHoldingPalm = Boolean(state.pointer.down && state.pointer.activePadId === "palm");
+  let palmHoldBloomTarget = 0;
+  if (isHoldingPalm && state.pressHoldSec > PALM_BLOOM_DELAY_SEC) {
+    palmHoldBloomTarget = smoothstep(PALM_BLOOM_DELAY_SEC, PALM_BLOOM_DELAY_SEC + 0.22, state.pressHoldSec);
+    if (!state.palmBloomFired) {
+      state.palmBloomFired = true;
+      state.ripples.push({
+        x: state.palm.cx,
+        y: state.palm.cy - 20,
+        r: 22,
+        maxR: 146,
+        life: 0.92,
+        maxLife: 0.92,
+        kind: "bloom",
+      });
+      events.push("bloom");
+    }
+  } else if (!isHoldingPalm) {
+    state.palmBloomFired = false;
+  }
+
+  if (state.bloomTimer > 0) {
+    state.bloomTimer = Math.max(0, state.bloomTimer - dt);
+  }
+  const targetBloom = Math.max(state.bloomTimer > 0 ? 1 : 0, palmHoldBloomTarget);
+  // 平滑自然開花與放開合掌節奏（按住大掌墊張開有真實肌腱張力、放開順勢合回不抖動）
+  state.bloomVel += ((targetBloom - state.bloomAmount) * 190 - state.bloomVel * 22.0) * dt;
+  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.04);
 
   const targetClaw = state.clawActive ? 1 : 0;
   state.clawVel += ((targetClaw - state.clawExtend) * 280 - state.clawVel * 24) * dt;
@@ -602,11 +581,11 @@ export function stepPawPhysics(state, rawDt) {
     pad.hover = lerp(pad.hover, isHover ? 1 : 0, clamp(dt * 12, 0, 1));
 
     if (isPressed) {
-      pad.pressure = lerp(pad.pressure, analogTarget, clamp(dt * 26, 0, 1));
+      pad.pressure = lerp(pad.pressure, analogTarget, clamp(dt * 22, 0, 1));
       pad.peakForce = Math.max(pad.peakForce, pad.pressure, analogTarget);
     } else {
-      const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
-      const decayRate = lerp(22.5, 7.6, depthFrac);
+      const depthFrac = clamp((pad.peakForce - 0.22) / 0.62, 0, 1);
+      const decayRate = lerp(24.0, 13.5, depthFrac);
       pad.pressure *= Math.exp(-dt * decayRate);
       if (pad.pressure < 0.003) {
         pad.pressure = 0;
@@ -614,25 +593,28 @@ export function stepPawPhysics(state, rawDt) {
       }
     }
 
-    const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
-    const springK = isPressed ? 260 : lerp(455, 178, depthFrac);
-    const dampingC = 2 * 0.735 * Math.sqrt(springK);
+    const depthFrac = clamp((pad.peakForce - 0.22) / 0.62, 0, 1);
+    const springK = isPressed ? 640 : lerp(980, 640, depthFrac);
+    const springZeta = isPressed ? 0.72 : 0.43;
+    const dampingC = 2 * springZeta * Math.sqrt(springK);
     const neighborK = 24;
 
-    const heldDragX = isPressed ? clamp((state.pointer.x - state.pointer.downX) * 0.24, -4.8, 4.8) : 0;
-    const heldDragY = isPressed ? clamp((state.pointer.y - state.pointer.downY) * 0.24, -4.8, 4.8) : 0;
-    const targetOx = pad.coupledPushX + heldDragX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.025, -1.1, 1.1) : 0);
-    const targetOy = pad.coupledPushY + heldDragY + (isHover && !isPressed ? -0.8 : 0);
+    const heldDragX = isPressed ? clamp((state.pointer.x - state.pointer.downX) * 0.22, -4.4, 4.4) : 0;
+    const heldDragY = isPressed ? clamp((state.pointer.y - state.pointer.downY) * 0.22, -4.4, 4.4) : 0;
+    const targetOx = pad.coupledPushX + heldDragX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.022, -1.0, 1.0) : 0);
+    const targetOy = pad.coupledPushY + heldDragY + (isHover && !isPressed ? -0.65 : 0);
     pad.ovx += ((targetOx - pad.ox) * springK - pad.ovx * dampingC) * dt;
     pad.ovy += ((targetOy - pad.oy) * springK - pad.ovy * dampingC) * dt;
-    pad.ox = clamp(pad.ox + pad.ovx * dt, -8.5, 8.5);
-    pad.oy = clamp(pad.oy + pad.ovy * dt, -8.5, 8.5);
+    pad.ox = clamp(pad.ox + pad.ovx * dt, -8.0, 8.0);
+    pad.oy = clamp(pad.oy + pad.ovy * dt, -8.0, 8.0);
 
     const pts = pad.points;
     const n = pts.length;
     const minR = Math.min(pad.rx, pad.ry);
-    const hoverLift = pad.hover * (1 - pad.pressure) * 0.75;
-    const volumeExpansion = pad.pressure * (pad.kind === "palm" ? 3.8 : 2.5) + pad.coupledBulge * minR * 0.35;
+    const hoverLift = pad.hover * (1 - pad.pressure) * 0.65;
+    // 同步 3D 透視沉縮模型（-3% → -7% 溫柔內縮下沉、放開目標立即歸零讓 ζ=0.43 飽滿浮回！）
+    const activePress = isPressed ? pad.pressure : 0;
+    const sinkFrac = activePress <= 0.28 ? 0.030 * (activePress / 0.28) : 0.030 + 0.040 * clamp((activePress - 0.28) / 0.56, 0, 1);
 
     for (let i = 0; i < n; i += 1) {
       const pt = pts[i];
@@ -641,18 +623,14 @@ export function stepPawPhysics(state, rawDt) {
       let targetDx = pt.nx * hoverLift;
       let targetDy = pt.ny * hoverLift;
 
-      if (pad.pressure > 0.01) {
-        const distToPress = Math.hypot(pt.rx - pad.pressLocalX, pt.ry - pad.pressLocalY);
-        const rimFocus = Math.exp(-Math.pow(distToPress / (minR * 0.65), 2));
-        const pressRadiusNorm = clamp(Math.hypot(pad.pressLocalX / pad.rx, pad.pressLocalY / pad.ry), 0, 1);
-        const localIndent = rimFocus * (0.28 + 0.72 * pressRadiusNorm) * (pad.kind === "palm" ? 4.4 : 2.8) * pad.pressure;
-        const sideCompensate = (1 + 0.28 * (1 - rimFocus)) * volumeExpansion;
-        const netNormal = sideCompensate - localIndent;
-        targetDx += pt.nx * netNormal;
-        targetDy += pt.ny * netNormal;
+      if (activePress > 0.01) {
+        const inward = -minR * sinkFrac;
+        targetDx += pt.nx * inward;
+        targetDy += pt.ny * inward + (pad.kind === "palm" ? 1.5 : 1.1) * (activePress / 0.84);
       } else if (pad.coupledBulge > 0.005) {
-        targetDx += pt.nx * volumeExpansion;
-        targetDy += pt.ny * volumeExpansion;
+        const soft = pad.coupledBulge * minR * 0.22;
+        targetDx += pt.nx * soft;
+        targetDy += pt.ny * soft;
       }
 
       const nbDx = (prev.dx + next.dx) * 0.5 - pt.dx;
@@ -1287,7 +1265,7 @@ export function createPawPadStage({
         if (state.bloomTimer > 0.25) {
           state.bloomTimer = 0;
         } else {
-          triggerSpreadyToes(state, 2.4);
+          triggerSpreadyToes(state, 2.0);
           audio.playBloom();
         }
       });

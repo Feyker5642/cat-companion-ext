@@ -62,6 +62,7 @@ import {
 import {
   CLAW_OUT_SEC,
   CLAW_WARN_SEC,
+  PALM_BLOOM_DELAY_SEC,
   computeAnalogForce,
   computeBeanIsolationMetrics,
   computeMeshMetrics,
@@ -69,6 +70,7 @@ import {
   createPawPhysicsState,
   getPawPalette,
   isPointOnPawSilhouette,
+  measureBeanRadialScale,
   pointerDownPaw,
   pointerMovePaw,
   pointerUpPaw,
@@ -86,8 +88,10 @@ import {
   PAW_SPREADY_ASSETS,
 } from "../src/core/pawAssets.js";
 import {
+  MAX_BLANCH_LEVEL,
   MESH_DAMPING_RATIO,
   MESH_DIV,
+  MESH_REBOUND_DAMPING_RATIO,
   evaluateMorphVectorAt,
   getInterpolatedBeanGeometry,
   sampleWarpedPoint,
@@ -748,7 +752,7 @@ test("軟 Q 貓肉掌 8 花色真實肉球色盤（含三花／賓士花豆、�
   assert.notEqual(paintedPal.furBase, "#FFFDF7", "啟用自訂 2D 塗裝時肉掌毛色應繼承塗裝底色");
 });
 
-test("軟 Q 肉球多點變形物理：16+4×12 控制點、解剖比例按壓側鼓＋克制揉捏＋高阻尼無果凍平穩復位", () => {
+test("軟 Q 肉球多點變形物理：16+4×12 控制點、溫柔 3D 沉毛堆內縮＋克制揉捏＋單顆 Q 彈飽滿回彈（ζ≈0.43）", () => {
   const st = createPawPhysicsState();
   assert.equal(st.palm.points.length, 16, "大掌墊須為 16 控制點可變形曲線");
   assert.equal(st.toes.length, 4);
@@ -758,67 +762,106 @@ test("軟 Q 肉球多點變形物理：16+4×12 控制點、解剖比例按壓�
 
   const restPalm = computePadMetrics(st.palm);
 
-  // 持續中深壓大掌墊並微幅揉捏（約 650ms）
-  const downEvents = pointerDownPaw(st, st.palm.cx + 14, st.palm.cy - 6);
+  // 持續溫柔深壓大掌墊並微幅揉捏（約 650ms）：往內 3D 沉縮（非放大鏡外鼓）
+  const downEvents = pointerDownPaw(st, st.palm.cx + 10, st.palm.cy - 4);
   assert.ok(downEvents.includes("squish"));
   for (let i = 0; i < 42; i += 1) {
-    if (i > 6 && i < 16) pointerMovePaw(st, st.palm.cx + 14 + (i - 6) * 1.4, st.palm.cy - 6 + (i - 6) * 0.7, 0.016);
+    if (i > 6 && i < 16) pointerMovePaw(st, st.palm.cx + 10 + (i - 6) * 1.1, st.palm.cy - 4 + (i - 6) * 0.6, 0.016);
     stepPawPhysics(st, 0.016);
   }
   const squishedPalm = computePadMetrics(st.palm);
 
-  assert.ok(squishedPalm.widthRatio > 1.03 && squishedPalm.widthRatio < 1.15, `按壓應產生自然解剖比例側鼓 (1.03–1.15x，絕非放大鏡)，實得 ${squishedPalm.widthRatio.toFixed(3)}x`);
-  assert.ok(squishedPalm.maxOutwardDisp > 2.2, `外膨位移應 > 2.2px，實得 ${squishedPalm.maxOutwardDisp.toFixed(2)}`);
-  assert.ok(Math.hypot(squishedPalm.offsetX, squishedPalm.offsetY) > 0.8, "拖曳揉捏應產生克制黏滯位移");
+  assert.ok(squishedPalm.widthRatio >= 0.90 && squishedPalm.widthRatio <= 0.97, `按壓應呈真實 3D 透視微縮下沉 (0.90–0.97x，絕無放大鏡外鼓)，實得 ${squishedPalm.widthRatio.toFixed(3)}x`);
+  assert.ok(squishedPalm.maxInwardDisp < -1.2, `向內沉縮位移應 < -1.2px，實得 ${squishedPalm.maxInwardDisp.toFixed(2)}`);
+  assert.ok(Math.hypot(squishedPalm.offsetX, squishedPalm.offsetY) > 0.6, "拖曳揉捏應產生克制黏滯位移");
 
-  // 鬆手後應採高阻尼 ζ≈0.735 平穩飽滿復位，最大反向超調嚴格 < 6%（絕無布丁亂晃！）
+  // 鬆手後採 ζ≈0.43 飽滿 Q 彈浮回：應見到柔和正向飽滿超調（非死黏土）且於 0.45s 內優雅回穩！
+  st.pointer.inside = false;
+  st.pointer.hoverPadId = null;
   const upEvents = pointerUpPaw(st);
   assert.ok(upEvents.includes("release"));
-  const releasePeak = squishedPalm.maxOutwardDisp;
-  let maxNegOvershoot = 0;
-  for (let i = 0; i < 32; i += 1) {
+  let maxReboundRatio = 1.0;
+  for (let i = 0; i < 28; i += 1) {
     stepPawPhysics(st, 0.016);
     const m = computePadMetrics(st.palm);
-    if (m.maxInwardDisp < 0 && Math.abs(m.maxInwardDisp) > maxNegOvershoot) {
-      maxNegOvershoot = Math.abs(m.maxInwardDisp);
-    }
+    if (m.widthRatio > maxReboundRatio) maxReboundRatio = m.widthRatio;
   }
   const endPalm = computePadMetrics(st.palm);
   assert.ok(
-    maxNegOvershoot < Math.max(0.45, releasePeak * 0.14),
-    `鬆手不應有果凍劇烈超調，實得 maxNegOvershoot=${maxNegOvershoot.toFixed(3)}px`,
+    maxReboundRatio >= 1.008 && maxReboundRatio <= 1.055,
+    `鬆手應呈自然飽滿 Q 彈微浮（1.008–1.055x，非死黏土也非失控果凍），實得 ${maxReboundRatio.toFixed(4)}x`,
   );
   assert.ok(
-    Math.abs(endPalm.widthRatio - restPalm.widthRatio) < 0.012,
-    `鬆手 0.5s 內應平穩復位，實得殘留比差 ${Math.abs(endPalm.widthRatio - restPalm.widthRatio).toFixed(4)}`,
+    Math.abs(endPalm.widthRatio - restPalm.widthRatio) < 0.015,
+    `鬆手 0.45s 內應柔和歸位，實得殘留比差 ${Math.abs(endPalm.widthRatio - restPalm.widthRatio).toFixed(4)}`,
   );
 });
 
-test("軟 Q 肉掌進階手感：輕掃趾豆觸發真實雙圖肉球開花、長按 >1.35s 先微顫警告後張指亮小指甲且鬆手立即收爪", () => {
+test("軟 Q 肉掌觸發收斂：滑過 3/4 顆趾豆與快拉大掌墊絕不誤觸開花、長按大掌墊 >0.22s 自然展開並放開合回、長按 >1.35s 微探小指甲且鬆手立刻收爪", () => {
+  assert.equal(PALM_BLOOM_DELAY_SEC, 0.22);
   const st = createPawPhysicsState();
   const baseToe0X = st.toes[0].cx;
   const baseToe3X = st.toes[3].cx;
 
-  // 連續輕掃 4 顆趾豆 → 觸發肉球開花（Spready Toes）
-  let bloomTriggered = false;
+  // 1) 懸停連續掃過全部 4 顆趾豆 → 嚴格不誤觸開花！
   for (const toe of st.toes) {
     const evs = pointerMovePaw(st, toe.cx, toe.cy, 0.016);
-    if (evs.includes("bloom")) bloomTriggered = true;
+    assert.equal(evs.includes("bloom"), false, "懸停滑過趾豆絕不可誤觸開花");
     stepPawPhysics(st, 0.016);
   }
-  assert.equal(bloomTriggered, true, "輕掃 4 趾應觸發肉球開花");
-  for (let i = 0; i < 32; i += 1) stepPawPhysics(st, 0.016);
-  assert.ok(st.bloomAmount > 0.78, `開花強度應 > 0.78，實得 ${st.bloomAmount.toFixed(2)}`);
+  assert.equal(st.bloomAmount, 0, "滑過全部趾豆後 bloomAmount 須保持 0");
+
+  // 2) 按住拖過 3 顆趾豆 → 嚴格不誤觸開花！
+  pointerDownPaw(st, st.toes[0].cx, st.toes[0].cy);
+  for (const idx of [1, 2]) {
+    const evs = pointerMovePaw(st, st.toes[idx].cx, st.toes[idx].cy, 0.016);
+    assert.equal(evs.includes("bloom"), false, "按住滑過多顆趾豆絕不可誤觸開花");
+    stepPawPhysics(st, 0.016);
+  }
+  pointerUpPaw(st);
+  assert.equal(st.bloomAmount, 0, "按壓滑過趾豆後 bloomAmount 須保持 0");
+
+  // 3) 按住大掌墊快拉 20px（<0.22s）→ 嚴格不誤觸下拉開花！
+  pointerDownPaw(st, st.palm.cx, st.palm.cy);
+  const pullEvs = pointerMovePaw(st, st.palm.cx, st.palm.cy + 20, 0.016);
+  assert.equal(pullEvs.includes("bloom"), false, "大掌墊下拉 20px 不應誤觸開花");
+  stepPawPhysics(st, 0.016);
+  assert.equal(st.bloomAmount, 0, "短按大掌墊 (<0.22s) 不應張開手指");
+
+  // 4) 持續長按中間大掌墊 >0.3s → 自然展開四趾，放開順勢優雅合回閉掌！
+  let sawPalmBloom = false;
+  let bloomAt350ms = 0;
+  for (let i = 1; i <= 42; i += 1) {
+    const { events } = stepPawPhysics(st, 0.015); // 總計 ~646ms
+    if (events.includes("bloom")) sawPalmBloom = true;
+    if (i === 23) bloomAt350ms = st.bloomAmount;
+  }
+  assert.equal(sawPalmBloom, true, "長按大掌墊 >0.22s 應觸發自然開花反射");
+  assert.ok(bloomAt350ms > 0.12, `長按大掌墊 ~350ms 應已平滑展開 (>0.12)，實得 ${bloomAt350ms.toFixed(3)}`);
+  assert.ok(st.bloomAmount > 0.90, `長按大掌墊 650ms 應自然撐開四趾 (>0.90)，實得 ${st.bloomAmount.toFixed(3)}`);
   assert.ok(st.toes[0].cx < baseToe0X - 18, "左外趾應大幅向左張開對齊張開母圖");
   assert.ok(st.toes[3].cx > baseToe3X + 18, "右外趾應大幅向右張開對齊張開母圖");
 
-  // 單顆死按：1.18s 應處於 220ms 微顫警告（尚未出爪），1.45s 應亮出圓頭小指甲，鬆手後快速收爪
+  // 放開大掌墊後順勢優雅合回閉掌（無卡死計時）
+  pointerUpPaw(st);
+  for (let i = 0; i < 26; i += 1) stepPawPhysics(st, 0.016);
+  assert.ok(st.bloomAmount < 0.05, `放開大掌墊後四趾應順勢合回閉掌 (<0.05)，實得 ${st.bloomAmount.toFixed(3)}`);
+
+  // 5) 手動點擊右側開花圓鈕仍可優雅張開約 2 秒後合回
+  triggerSpreadyToes(st, 2.0);
+  for (let i = 0; i < 28; i += 1) stepPawPhysics(st, 0.016);
+  assert.ok(st.bloomAmount > 0.85, "手動點擊開花圓鈕仍須支援完整張開");
+
+  // 6) 單顆趾豆長按：0.7s 絕不誤開手指；1.18s 微顫警告、1.45s 微探可愛小指甲，鬆手立即收爪合掌
   const st2 = createPawPhysicsState();
   pointerDownPaw(st2, st2.toes[1].cx, st2.toes[1].cy);
+  for (let i = 0; i < 45; i += 1) stepPawPhysics(st2, 0.016); // 720ms
+  assert.equal(st2.bloomAmount, 0, "長按單顆趾豆 toe1 720ms 絕不應誤觸開花");
+
   let sawWarn = false;
   let sawClawOut = false;
-  const stepsToWarn = Math.ceil((CLAW_WARN_SEC + 0.08) / 0.016);
-  for (let i = 0; i < stepsToWarn; i += 1) {
+  const stepsMoreToWarn = Math.ceil((CLAW_WARN_SEC + 0.08 - 0.72) / 0.016);
+  for (let i = 0; i < stepsMoreToWarn; i += 1) {
     const { events } = stepPawPhysics(st2, 0.016);
     if (events.includes("claw_warn")) sawWarn = true;
   }
@@ -889,7 +932,7 @@ test("活貓肉掌同步狀態機與全面去冗字檢核（0 囉嗦罐頭句、
   }
 });
 
-console.log("\n=== [8] v1.5.0 雙圖去背素材、單顆肉球肌肉隔離去果凍、按壓時間類比深度與雙圖光學開花 ===");
+console.log("\n=== [8] v1.5.1 溫柔 3D 沉毛堆壓深、單顆肉球專屬 Q 彈回彈（ζ≈0.43）與長按大掌墊自然開花 ===");
 
 test("照片級去背雙套離線素材包完整性：閉掌 Rest ＋ 真實張開 Spready（含趾間粉蹼 webbing）皆為離線 WebP Data URI", () => {
   assert.equal(PAW_ASSET_SIZE, 512);
@@ -934,107 +977,102 @@ test("照片級去背雙套離線素材包完整性：閉掌 Rest ＋ 真實張�
   assert.equal(isPointOnPawSilhouette(310, 12), false, "右上透明空氣須判定在實體貓掌外");
 });
 
-test("v1.5.0 單顆肉球精準肌肉隔離（<0.5px 鄰豆干擾、手腕 0px）與高阻尼去果凍化（ζ ≈ 0.73）", () => {
+test("v1.5.1 單顆肉球肌肉 0.000px 隔離 × 單顆專屬 Q 彈飽滿回彈（ζ ≈ 0.43，非死黏土也非全掌果凍）", () => {
   assert.equal(MESH_DIV, 24);
-  assert.ok(MESH_DAMPING_RATIO >= 0.70 && MESH_DAMPING_RATIO <= 0.78, `基準阻尼比須落於軟肉區間 [0.70, 0.78]，實得 ${MESH_DAMPING_RATIO.toFixed(3)}`);
+  assert.ok(MESH_REBOUND_DAMPING_RATIO >= 0.40 && MESH_REBOUND_DAMPING_RATIO <= 0.46, `單顆回彈阻尼比須落於 Q 彈區間 [0.40, 0.46]，實得 ${MESH_REBOUND_DAMPING_RATIO.toFixed(3)}`);
+  assert.ok(Math.abs(MESH_DAMPING_RATIO - 0.43) < 0.02, `匯出阻尼比須約 0.43，實得 ${MESH_DAMPING_RATIO.toFixed(3)}`);
 
-  // 1) 深壓單顆趾豆 toe1：toe1 有明顯軟肉變形，但 main / toe0 / toe2 / toe3 / wrist 位移嚴格 < 0.5px！
+  // 1) 長按單顆趾豆 toe1（650ms）：toe1 溫柔 3D 沉縮（約 -7%），其餘 4 顆與手腕嚴格 0.000px！
   const stToe = createPawPhysicsState();
   pointerDownPaw(stToe, stToe.toes[1].cx, stToe.toes[1].cy);
-  for (let i = 0; i < 60; i += 1) stepPawPhysics(stToe, 0.016);
+  for (let i = 0; i < 43; i += 1) stepPawPhysics(stToe, 0.015); // 645ms
   const isoToe = computeBeanIsolationMetrics(stToe.mesh);
-  assert.ok(isoToe.toe1 >= 1.5 && isoToe.toe1 <= 7.5, `深壓 toe1 須具解剖真實形變 (1.5–7.5px)，實得 ${isoToe.toe1.toFixed(2)}px`);
-  assert.ok(isoToe.main < 0.5, `按 toe1 時 main 位移須 < 0.5px，實得 ${isoToe.main.toFixed(3)}px`);
-  assert.ok(isoToe.toe0 < 0.5, `按 toe1 時 toe0 位移須 < 0.5px，實得 ${isoToe.toe0.toFixed(3)}px`);
-  assert.ok(isoToe.toe2 < 0.5, `按 toe1 時 toe2 位移須 < 0.5px，實得 ${isoToe.toe2.toFixed(3)}px`);
-  assert.ok(isoToe.toe3 < 0.5, `按 toe1 時 toe3 位移須 < 0.5px，實得 ${isoToe.toe3.toFixed(3)}px`);
-  assert.equal(isoToe.wrist, 0, `按 toe1 時手腕位移須嚴格為 0px，實得 ${isoToe.wrist.toFixed(3)}px`);
+  const toeSinkScale = measureBeanRadialScale(stToe.mesh, "toe1");
+  assert.ok(toeSinkScale <= 0.945 && toeSinkScale >= 0.915, `長按 toe1 須溫柔 3D 沉縮 ~-7% (0.915–0.945)，實得 ${toeSinkScale.toFixed(4)}`);
+  assert.ok(isoToe.toe1 >= 2.5 && isoToe.toe1 <= 6.5, `長按 toe1 須具真實 3D 沉移 (2.5–6.5px)，實得 ${isoToe.toe1.toFixed(2)}px`);
+  assert.equal(isoToe.main, 0, `按 toe1 時 main 位移須嚴格 0.000px，實得 ${isoToe.main.toFixed(4)}px`);
+  assert.equal(isoToe.toe0, 0, `按 toe1 時 toe0 位移須嚴格 0.000px，實得 ${isoToe.toe0.toFixed(4)}px`);
+  assert.equal(isoToe.toe2, 0, `按 toe1 時 toe2 位移須嚴格 0.000px，實得 ${isoToe.toe2.toFixed(4)}px`);
+  assert.equal(isoToe.toe3, 0, `按 toe1 時 toe3 位移須嚴格 0.000px，實得 ${isoToe.toe3.toFixed(4)}px`);
+  assert.equal(isoToe.wrist, 0, `按 toe1 時手腕位移須嚴格 0.000px，實得 ${isoToe.wrist.toFixed(4)}px`);
 
-  // 2) 深壓大掌墊 main：main 有紮實下壓側鼓，四趾干擾 < 1.5px，手腕嚴格 0px！
+  // 2) 放開 toe1：只有 toe1 呈現飽滿 Q 彈浮起（+1.5%～+2.2%，非死黏土），彈回全程鄰豆與手腕依舊嚴格 0.000px！
+  stToe.pointer.inside = false;
+  stToe.pointer.hoverPadId = null;
+  pointerUpPaw(stToe);
+  let peakBounceScale = 1.0;
+  let peakBounceMs = 0;
+  let isoAtBouncePeak = null;
+  for (let i = 1; i <= 26; i += 1) {
+    stepPawPhysics(stToe, 0.015);
+    const s = measureBeanRadialScale(stToe.mesh, "toe1");
+    if (s > peakBounceScale) {
+      peakBounceScale = s;
+      peakBounceMs = i * 15;
+      isoAtBouncePeak = computeBeanIsolationMetrics(stToe.mesh);
+    }
+  }
+  const settleScale = measureBeanRadialScale(stToe.mesh, "toe1");
+  assert.ok(
+    peakBounceScale >= 1.012 && peakBounceScale <= 1.028,
+    `放開 toe1 應呈現單顆飽滿 Q 彈浮起 (+1.2%～+2.8%，非死黏土)，實得 +${((peakBounceScale - 1) * 100).toFixed(2)}% @ ${peakBounceMs}ms`,
+  );
+  assert.ok(peakBounceMs >= 75 && peakBounceMs <= 135, `放開飽滿彈頂應落於 75–135ms，實得 ${peakBounceMs}ms`);
+  assert.equal(isoAtBouncePeak.main, 0, "toe1 彈回峰值時 main 仍須 0.000px");
+  assert.equal(isoAtBouncePeak.toe0, 0, "toe1 彈回峰值時 toe0 仍須 0.000px");
+  assert.equal(isoAtBouncePeak.toe2, 0, "toe1 彈回峰值時 toe2 仍須 0.000px");
+  assert.equal(isoAtBouncePeak.toe3, 0, "toe1 彈回峰值時 toe3 仍須 0.000px");
+  assert.equal(isoAtBouncePeak.wrist, 0, "toe1 彈回峰值時手腕仍須 0.000px");
+  assert.ok(Math.abs(settleScale - 1.0) < 0.006, `放開 ~0.39s 內應柔和歸位，實得殘留 ${(Math.abs(settleScale - 1) * 100).toFixed(2)}%`);
+
+  // 3) 長按大掌墊 main（650ms）：main 溫柔 3D 沉縮、四趾干擾 < 1.5px、手腕嚴格 0.000px！
   const stMain = createPawPhysicsState();
   pointerDownPaw(stMain, stMain.palm.cx, stMain.palm.cy);
-  for (let i = 0; i < 60; i += 1) stepPawPhysics(stMain, 0.016);
+  for (let i = 0; i < 43; i += 1) stepPawPhysics(stMain, 0.015);
   const isoMain = computeBeanIsolationMetrics(stMain.mesh);
-  assert.ok(isoMain.main >= 3.0 && isoMain.main <= 9.5, `深壓 main 須具紮實非放大鏡形變 (3.0–9.5px)，實得 ${isoMain.main.toFixed(2)}px`);
+  assert.ok(isoMain.main >= 3.5 && isoMain.main <= 9.0, `長按 main 須具真實 3D 沉移 (3.5–9.0px)，實得 ${isoMain.main.toFixed(2)}px`);
   for (const tid of ["toe0", "toe1", "toe2", "toe3"]) {
     assert.ok(isoMain[tid] < 1.5, `按 main 時 ${tid} 位移須 < 1.5px，實得 ${isoMain[tid].toFixed(3)}px`);
   }
-  assert.equal(isoMain.wrist, 0, `按 main 時手腕位移須嚴格為 0px，實得 ${isoMain.wrist.toFixed(3)}px`);
-
-  // 3) 鬆手無果凍反向猛跳：移開游標（排除懸停微抬干擾）追蹤 main 代表點鬆手後反向超調 <= 6%！
-  const peakMainDy = sampleWarpedPoint(stMain.mesh, PAW_BEAN_LAYERS.main.cx, PAW_BEAN_LAYERS.main.cy).dy;
-  stMain.pointer.inside = false;
-  stMain.pointer.hoverPadId = null;
-  pointerUpPaw(stMain);
-  let maxOpposite = 0;
-  for (let i = 0; i < 36; i += 1) {
-    stepPawPhysics(stMain, 0.016);
-    const curDy = sampleWarpedPoint(stMain.mesh, PAW_BEAN_LAYERS.main.cx, PAW_BEAN_LAYERS.main.cy).dy;
-    if (peakMainDy > 0 && curDy < 0) maxOpposite = Math.max(maxOpposite, -curDy);
-  }
-  assert.ok(
-    maxOpposite <= Math.max(0.15, Math.abs(peakMainDy) * 0.06),
-    `鬆手反向超調須 <= 6%（零果凍震盪），實得 ${maxOpposite.toFixed(3)}px / peak=${peakMainDy.toFixed(3)}px`,
-  );
+  assert.equal(isoMain.wrist, 0, `按 main 時手腕位移須嚴格 0.000px，實得 ${isoMain.wrist.toFixed(4)}px`);
 });
 
-test("v1.5.0 按壓時間→真實類比深度（90ms 輕點 vs 350ms 中壓 vs 950ms 深壓）與等比例回彈＋微血管回血", () => {
+test("v1.5.1 溫柔 3D 沉毛堆深度（輕點 90ms vs 長按 650ms 軟底飽和）與極微 blanch 上限 <= 0.20（零虐貓感）", () => {
+  assert.ok(MAX_BLANCH_LEVEL <= 0.18, `MAX_BLANCH_LEVEL 須嚴格 <= 0.18，實得 ${MAX_BLANCH_LEVEL}`);
+
   const f90 = computeAnalogForce(0.09);
   const f350 = computeAnalogForce(0.35);
+  const f650 = computeAnalogForce(0.65);
   const f950 = computeAnalogForce(0.95);
-  assert.ok(f90 >= 0.22 && f90 <= 0.36, `90ms 輕點力度應在 [0.22, 0.36]，實得 ${f90.toFixed(3)}`);
-  assert.ok(f350 >= 0.50 && f350 <= 0.72, `350ms 中壓力度應在 [0.50, 0.72]，實得 ${f350.toFixed(3)}`);
-  assert.ok(f950 >= 0.90 && f950 <= 1.00, `950ms 深壓力度應在 [0.90, 1.00]，實得 ${f950.toFixed(3)}`);
+  assert.ok(f90 >= 0.22 && f90 <= 0.34, `90ms 輕點力度應在 [0.22, 0.34]，實得 ${f90.toFixed(3)}`);
+  assert.ok(f350 >= 0.55 && f350 <= 0.72, `350ms 中壓力度應在 [0.55, 0.72]，實得 ${f350.toFixed(3)}`);
+  assert.ok(f650 >= 0.80 && f650 <= 0.86, `650ms 應平緩達溫柔軟底緩衝 [0.80, 0.86]，實得 ${f650.toFixed(3)}`);
+  assert.ok(Math.abs(f950 - f650) <= 0.02, `650ms→950ms 須達軟底飽和不無止境死壓，實得差值 ${(f950 - f650).toFixed(4)}`);
 
-  // 實測 90ms 輕點：淺壓深、0 微血管泛白、放開快彈（< 160ms 回落至 15%）
+  // 輕點 90ms：約 -2.5%～-3.5% 輕柔微沉、0 泛白、快速輕彈
   const stLight = createPawPhysicsState();
-  pointerDownPaw(stLight, stLight.palm.cx, stLight.palm.cy);
+  pointerDownPaw(stLight, stLight.toes[1].cx, stLight.toes[1].cy);
   for (let i = 0; i < 6; i += 1) stepPawPhysics(stLight, 0.015); // 90ms
-  const lightPeakStrength = stLight.mesh.pressStrength;
-  const lightPeakDisp = computeBeanIsolationMetrics(stLight.mesh).main;
+  const lightSinkPct = (1 - measureBeanRadialScale(stLight.mesh, "toe1")) * 100;
   const lightBlanch = stLight.mesh.blanchLevel;
-  assert.ok(lightBlanch < 0.02, `90ms 輕點不應觸發微血管泛白，實得 ${lightBlanch.toFixed(3)}`);
+  assert.ok(lightSinkPct >= 2.0 && lightSinkPct <= 3.8, `90ms 輕點 3D 沉縮應約 2.0–3.8%，實得 ${lightSinkPct.toFixed(2)}%`);
+  assert.equal(lightBlanch, 0, `90ms 輕點不應有任何泛白，實得 ${lightBlanch.toFixed(4)}`);
 
-  pointerUpPaw(stLight);
-  let lightReboundMs = 0;
-  for (let i = 1; i <= 40; i += 1) {
-    stepPawPhysics(stLight, 0.015);
-    if (!lightReboundMs && stLight.mesh.pressStrength <= lightPeakStrength * 0.15) {
-      lightReboundMs = i * 15;
-    }
-  }
-
-  // 實測 950ms 深壓：深壓深、顯著微血管泛白、放開記憶慢彈（> 210ms）且退白回血略晚於幾何回彈！
+  // 長按 650ms 與 950ms：約 -6.2%～-7.8% 溫柔沉毛堆（顯著深於輕點 >2×），且 blanch 嚴格 <= 0.20（實際 <= 0.16）！
   const stDeep = createPawPhysicsState();
-  pointerDownPaw(stDeep, stDeep.palm.cx, stDeep.palm.cy);
-  for (let i = 0; i < 64; i += 1) stepPawPhysics(stDeep, 0.015); // 960ms
-  const deepPeakStrength = stDeep.mesh.pressStrength;
-  const deepPeakDisp = computeBeanIsolationMetrics(stDeep.mesh).main;
-  const deepBlanch = stDeep.mesh.blanchLevel;
-  assert.ok(deepPeakDisp > lightPeakDisp * 1.9, `深壓形變 (${deepPeakDisp.toFixed(2)}px) 須顯著深於輕點 (${lightPeakDisp.toFixed(2)}px)`);
-  assert.ok(deepBlanch > 0.78, `950ms 深壓須呈現微血管泛白 (>0.78)，實得 ${deepBlanch.toFixed(3)}`);
+  pointerDownPaw(stDeep, stDeep.toes[1].cx, stDeep.toes[1].cy);
+  for (let i = 0; i < 43; i += 1) stepPawPhysics(stDeep, 0.015); // 645ms
+  const deep650Pct = (1 - measureBeanRadialScale(stDeep.mesh, "toe1")) * 100;
+  const deep650Blanch = stDeep.mesh.blanchLevel;
+  for (let i = 0; i < 20; i += 1) stepPawPhysics(stDeep, 0.015); // 945ms
+  const deep950Blanch = stDeep.mesh.blanchLevel;
 
-  pointerUpPaw(stDeep);
-  let deepReboundMs = 0;
-  let midReleaseBlanch = 0;
-  let midReleasePress = 0;
-  for (let i = 1; i <= 40; i += 1) {
-    stepPawPhysics(stDeep, 0.015);
-    if (i === 10) { // 放開後 150ms：檢核微血管回血略慢於幾何回彈
-      midReleaseBlanch = stDeep.mesh.blanchLevel;
-      midReleasePress = stDeep.mesh.pressStrength;
-    }
-    if (!deepReboundMs && stDeep.mesh.pressStrength <= deepPeakStrength * 0.15) {
-      deepReboundMs = i * 15;
-    }
-  }
-  assert.ok(lightReboundMs > 0 && lightReboundMs <= 160, `90ms 輕點應輕巧快彈 (<=160ms)，實得 ${lightReboundMs}ms`);
-  assert.ok(deepReboundMs >= 210, `950ms 深壓應具軟肉記憶慢彈 (>=210ms)，實得 ${deepReboundMs}ms`);
-  assert.ok(deepReboundMs > lightReboundMs + 80, `深壓回彈 (${deepReboundMs}ms) 須顯著慢於輕點 (${lightReboundMs}ms)`);
-  assert.ok(midReleaseBlanch > midReleasePress * 0.9, `深壓鬆手 150ms 應可見微血管緩慢退白回血 (blanch=${midReleaseBlanch.toFixed(2)}, press=${midReleasePress.toFixed(2)})`);
+  assert.ok(deep650Pct >= 6.0 && deep650Pct <= 8.0, `650ms 長按 3D 沉縮應約 6.0–8.0%，實得 ${deep650Pct.toFixed(2)}%`);
+  assert.ok(deep650Pct >= lightSinkPct * 2.1, `長按 3D 沉度 (${deep650Pct.toFixed(2)}%) 須顯著深於輕點 (${lightSinkPct.toFixed(2)}%)`);
+  assert.ok(deep650Blanch <= 0.18 && deep950Blanch <= 0.20, `blanch 須維持極微溫和上限 <= 0.20（消除虐貓死白），實得 650ms=${deep650Blanch.toFixed(3)}, 950ms=${deep950Blanch.toFixed(3)}`);
 });
 
-test("v1.5.0 雙圖特徵對位光學開花（0 重影對齊精度 < 3.5px）與實測張指跨距 > 1.35x", () => {
+test("v1.5.1 雙圖特徵對位光學開花（0 重影對齊精度 < 3.5px）與長按大掌墊自然張指跨距 > 1.35x", () => {
   // 驗證中段 t=0.3 與 t=0.6 時 5 顆肉球中心 Rest ⇄ Spready 對位誤差 < 3.5px（確保零雙重肉球重影！）
   for (const t of [0.3, 0.6]) {
     for (const id of PAW_BEAN_ORDER) {
@@ -1054,15 +1092,16 @@ test("v1.5.0 雙圖特徵對位光學開花（0 重影對齊精度 < 3.5px）與
     }
   }
 
-  // 驗證實機開花觸發（含按住掌心向下微拉手勢）與真張開跨距 > 1.35x
-  const stPull = createPawPhysicsState();
-  pointerDownPaw(stPull, stPull.palm.cx, stPull.palm.cy);
-  const pullEvs = pointerMovePaw(stPull, stPull.palm.cx, stPull.palm.cy + 20, 0.016);
-  assert.ok(pullEvs.includes("bloom"), "按住大掌墊向下微拉應順手觸發肉球開花");
-  pointerUpPaw(stPull);
-  for (let i = 0; i < 36; i += 1) stepPawPhysics(stPull, 0.016);
-  const bloomMetrics = computeMeshMetrics(stPull.mesh);
-  assert.ok(bloomMetrics.toeSpanRatio > 1.35, `真實張開圖兩外趾跨距應顯著大於 1.35x，實得 ${bloomMetrics.toeSpanRatio.toFixed(3)}x`);
+  // 驗證長按大掌墊自然開花跨距 > 1.35x，放開立即合掌回 ~1.00x
+  const stPalm = createPawPhysicsState();
+  pointerDownPaw(stPalm, stPalm.palm.cx, stPalm.palm.cy);
+  for (let i = 0; i < 44; i += 1) stepPawPhysics(stPalm, 0.015); // 660ms
+  const bloomMetrics = computeMeshMetrics(stPalm.mesh);
+  assert.ok(bloomMetrics.toeSpanRatio > 1.35, `長按大掌墊自然開花兩外趾跨距應 > 1.35x，實得 ${bloomMetrics.toeSpanRatio.toFixed(3)}x`);
+  pointerUpPaw(stPalm);
+  for (let i = 0; i < 28; i += 1) stepPawPhysics(stPalm, 0.016);
+  const closedMetrics = computeMeshMetrics(stPalm.mesh);
+  assert.ok(closedMetrics.toeSpanRatio < 1.03, `放開大掌墊後四趾應合回閉掌 (<1.03x)，實得 ${closedMetrics.toeSpanRatio.toFixed(3)}x`);
 
   // 驗證長按亮爪時同步帶動真實開指張力（0.55–0.75）與趾尖插值座標有限
   const stClaw = createPawPhysicsState();

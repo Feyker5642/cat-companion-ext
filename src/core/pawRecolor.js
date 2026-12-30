@@ -49,13 +49,14 @@ const BEAN_RAMPS = {
     spec: [255, 246, 248],
     specGain: 0.42,
     webbing: [228, 134, 152],
-    indentShadow: [112, 34, 56],
-    blanchCol: [246, 224, 224],
-    flushCol: [226, 78, 106],
-    velvetSpec: [255, 244, 246],
+    indentShadow: [172, 82, 106],
+    furBedShadow: [126, 62, 80],
+    blanchCol: [255, 232, 238],
+    flushCol: [244, 120, 148],
+    velvetSpec: [255, 246, 248],
     isDarkBean: false,
-    flushRgba: "rgba(255, 86, 120, 0.28)",
-    dimpleRgba: "rgba(138, 36, 62, 0.28)",
+    flushRgba: "rgba(255, 118, 146, 0.22)",
+    dimpleRgba: "rgba(166, 76, 100, 0.20)",
   },
   peach: {
     shadow: [184, 94, 100],
@@ -64,13 +65,14 @@ const BEAN_RAMPS = {
     spec: [255, 247, 244],
     specGain: 0.42,
     webbing: [232, 140, 148],
-    indentShadow: [120, 40, 50],
-    blanchCol: [248, 228, 220],
-    flushCol: [232, 86, 98],
-    velvetSpec: [255, 246, 242],
+    indentShadow: [180, 90, 96],
+    furBedShadow: [134, 68, 74],
+    blanchCol: [255, 236, 232],
+    flushCol: [248, 126, 134],
+    velvetSpec: [255, 247, 244],
     isDarkBean: false,
-    flushRgba: "rgba(255, 96, 114, 0.28)",
-    dimpleRgba: "rgba(142, 42, 54, 0.26)",
+    flushRgba: "rgba(255, 126, 136, 0.22)",
+    dimpleRgba: "rgba(172, 84, 90, 0.20)",
   },
   mauve: {
     shadow: [104, 68, 84],
@@ -79,13 +81,14 @@ const BEAN_RAMPS = {
     spec: [246, 224, 234],
     specGain: 0.46,
     webbing: [166, 112, 132],
-    indentShadow: [52, 24, 40],
-    blanchCol: [216, 194, 202],
-    flushCol: [188, 84, 118],
-    velvetSpec: [246, 226, 236],
+    indentShadow: [98, 60, 78],
+    furBedShadow: [70, 44, 58],
+    blanchCol: [230, 208, 216],
+    flushCol: [204, 114, 144],
+    velvetSpec: [246, 228, 238],
     isDarkBean: false,
-    flushRgba: "rgba(232, 106, 142, 0.26)",
-    dimpleRgba: "rgba(68, 30, 48, 0.30)",
+    flushRgba: "rgba(224, 120, 150, 0.22)",
+    dimpleRgba: "rgba(92, 54, 72, 0.22)",
   },
   rose: {
     shadow: [112, 62, 76],
@@ -94,13 +97,14 @@ const BEAN_RAMPS = {
     spec: [250, 230, 235],
     specGain: 0.44,
     webbing: [176, 108, 124],
-    indentShadow: [58, 22, 36],
-    blanchCol: [224, 194, 198],
-    flushCol: [198, 76, 102],
-    velvetSpec: [250, 230, 236],
+    indentShadow: [108, 60, 76],
+    furBedShadow: [78, 44, 56],
+    blanchCol: [238, 212, 216],
+    flushCol: [214, 106, 130],
+    velvetSpec: [250, 232, 238],
     isDarkBean: false,
-    flushRgba: "rgba(236, 102, 128, 0.26)",
-    dimpleRgba: "rgba(74, 28, 42, 0.30)",
+    flushRgba: "rgba(230, 114, 138, 0.22)",
+    dimpleRgba: "rgba(100, 54, 70, 0.22)",
   },
   mochaPlum: {
     shadow: [30, 21, 35],
@@ -109,13 +113,14 @@ const BEAN_RAMPS = {
     spec: [206, 182, 216],
     specGain: 0.52,
     webbing: [96, 66, 86],
-    indentShadow: [10, 5, 16],
-    blanchCol: [134, 114, 140],
-    flushCol: [128, 66, 104],
-    velvetSpec: [218, 198, 228],
+    indentShadow: [28, 18, 36],
+    furBedShadow: [12, 8, 18],
+    blanchCol: [148, 128, 154],
+    flushCol: [146, 88, 124],
+    velvetSpec: [220, 200, 230],
     isDarkBean: true,
-    flushRgba: "rgba(196, 110, 172, 0.28)",
-    dimpleRgba: "rgba(12, 6, 18, 0.38)",
+    flushRgba: "rgba(196, 120, 174, 0.22)",
+    dimpleRgba: "rgba(22, 14, 28, 0.26)",
   },
   sealMocha: {
     shadow: [34, 22, 18],
@@ -124,13 +129,14 @@ const BEAN_RAMPS = {
     spec: [214, 192, 182],
     specGain: 0.50,
     webbing: [108, 72, 64],
-    indentShadow: [14, 7, 5],
-    blanchCol: [148, 124, 114],
-    flushCol: [144, 74, 58],
-    velvetSpec: [224, 204, 196],
+    indentShadow: [32, 20, 16],
+    furBedShadow: [16, 10, 8],
+    blanchCol: [160, 136, 126],
+    flushCol: [160, 96, 78],
+    velvetSpec: [226, 206, 198],
     isDarkBean: true,
-    flushRgba: "rgba(202, 116, 98, 0.26)",
-    dimpleRgba: "rgba(16, 8, 6, 0.38)",
+    flushRgba: "rgba(202, 124, 104, 0.22)",
+    dimpleRgba: "rgba(24, 14, 10, 0.26)",
   },
 };
 
@@ -494,12 +500,13 @@ function imageToPixelData(img, w, h) {
   return ctx.getImageData(0, 0, w, h);
 }
 
-// 依單套素材（閉掌或張開）預算每像素肉球 ID（1..5）、精確豆面遮罩 beanAlpha 與緊鄰毛縫環境遮蔽 rimAo
+// 依單套素材（閉掌或張開）預算每像素肉球 ID（1..5）、精確豆面遮罩 beanAlpha、貼毛細縫 rimAo 與肉球內緣環狀毛影深度 beanEdgeDepth
 function buildBeanRelightMaps(S, beans) {
   const nPix = S * S;
   const beanIdMap = new Uint8Array(nPix);
   const beanAlphaMap = new Uint8Array(nPix);
   const beanRimAoMap = new Uint8Array(nPix);
+  const beanEdgeDepthMap = new Uint8Array(nPix);
 
   // 1) 填入 5 顆肉球的精準像素遮罩（id: 1=main, 2=toe0, 3=toe1, 4=toe2, 5=toe3）
   PAW_BEAN_ORDER.forEach((id, bIdx) => {
@@ -522,9 +529,9 @@ function buildBeanRelightMaps(S, beans) {
     }
   });
 
-  // 2) 建立每顆肉球緊鄰 0..6px 貼毛細縫 AO 帶（讓受壓肉球邊緣陷進毛窩裡更立體！）
+  // 2) 建立每顆肉球緊鄰 0..9px 貼毛外細縫 AO 帶（肉球沉入毛堆時周圍毛根立體暗縫）
   const rimOwner = new Uint8Array(beanIdMap);
-  const rimR = 6;
+  const rimR = 9;
   PAW_BEAN_ORDER.forEach((id, bIdx) => {
     const code = bIdx + 1;
     const { meta } = beans[id];
@@ -539,7 +546,7 @@ function buildBeanRelightMaps(S, beans) {
         const idx = row + x;
         const a = beanAlphaMap[idx];
         // 肉球外緣半透明交界帶（直接得最強毛縫權重）
-        if (beanIdMap[idx] === code && a > 6 && a < 238) {
+        if (beanIdMap[idx] === code && a > 6 && a < 240) {
           const edgeStrength = Math.round(Math.sin((a / 255) * Math.PI) * 255);
           if (edgeStrength > beanRimAoMap[idx]) {
             beanRimAoMap[idx] = edgeStrength;
@@ -548,7 +555,7 @@ function buildBeanRelightMaps(S, beans) {
           continue;
         }
         if (a >= 16) continue;
-        // 在肉球外緊鄰 6px 內找最近肉球像素距離
+        // 在肉球外緊鄰 9px 內找最近肉球像素距離
         let minD2 = 999;
         const ky0 = Math.max(0, y - rimR);
         const ky1 = Math.min(S - 1, y + rimR);
@@ -568,7 +575,7 @@ function buildBeanRelightMaps(S, beans) {
         if (minD2 <= rimR * rimR) {
           const d = Math.sqrt(minD2);
           const w = clamp(1 - d / rimR, 0, 1);
-          const aoVal = Math.round(w * w * 220);
+          const aoVal = Math.round(Math.pow(w, 1.55) * 235);
           if (aoVal > beanRimAoMap[idx]) {
             beanRimAoMap[idx] = aoVal;
             rimOwner[idx] = code;
@@ -576,9 +583,81 @@ function buildBeanRelightMaps(S, beans) {
         }
       }
     }
+
+    // 3) 2-pass Chamfer 距離場計算肉球內側到高毛緣的像素距離（0..12px → 環狀毛影權重 255..0）
+    //    下壓時周圍高起的毛堆會在肉球外緣內側投下立體柔和環狀毛影（Fur-Bed Rim Shadow）！
+    const pad = 2;
+    const bx0 = Math.max(1, meta.x - pad);
+    const by0 = Math.max(1, meta.y - pad);
+    const bx1 = Math.min(S - 2, meta.x + meta.w + pad);
+    const by1 = Math.min(S - 2, meta.y + meta.h + pad);
+    const bw = bx1 - bx0 + 1;
+    const bh = by1 - by0 + 1;
+    const distGrid = new Float32Array(bw * bh);
+    const innerShadowSpan = id === "main" ? 13.5 : 10.5;
+
+    for (let ly = 0; ly < bh; ly += 1) {
+      const gy = by0 + ly;
+      const gRow = gy * S;
+      const lRow = ly * bw;
+      for (let lx = 0; lx < bw; lx += 1) {
+        const gIdx = gRow + bx0 + lx;
+        const inside = beanIdMap[gIdx] === code && beanAlphaMap[gIdx] >= 120;
+        distGrid[lRow + lx] = inside ? 99 : 0;
+      }
+    }
+    // Pass 1: top-left → bottom-right
+    for (let ly = 1; ly < bh; ly += 1) {
+      const r = ly * bw;
+      const rp = r - bw;
+      for (let lx = 1; lx < bw - 1; lx += 1) {
+        let d = distGrid[r + lx];
+        if (d === 0) continue;
+        const dL = distGrid[r + lx - 1] + 1;
+        const dU = distGrid[rp + lx] + 1;
+        const dUL = distGrid[rp + lx - 1] + 1.414;
+        const dUR = distGrid[rp + lx + 1] + 1.414;
+        if (dL < d) d = dL;
+        if (dU < d) d = dU;
+        if (dUL < d) d = dUL;
+        if (dUR < d) d = dUR;
+        distGrid[r + lx] = d;
+      }
+    }
+    // Pass 2: bottom-right → top-left
+    for (let ly = bh - 2; ly >= 0; ly -= 1) {
+      const r = ly * bw;
+      const rn = r + bw;
+      for (let lx = bw - 2; lx >= 1; lx -= 1) {
+        let d = distGrid[r + lx];
+        if (d === 0) continue;
+        const dR = distGrid[r + lx + 1] + 1;
+        const dD = distGrid[rn + lx] + 1;
+        const dDR = distGrid[rn + lx + 1] + 1.414;
+        const dDL = distGrid[rn + lx - 1] + 1.414;
+        if (dR < d) d = dR;
+        if (dD < d) d = dD;
+        if (dDR < d) d = dDR;
+        if (dDL < d) d = dDL;
+        distGrid[r + lx] = d;
+      }
+    }
+    for (let ly = 0; ly < bh; ly += 1) {
+      const gy = by0 + ly;
+      const gRow = gy * S;
+      const lRow = ly * bw;
+      for (let lx = 0; lx < bw; lx += 1) {
+        const gIdx = gRow + bx0 + lx;
+        if (beanIdMap[gIdx] !== code || beanAlphaMap[gIdx] < 8) continue;
+        const d = distGrid[lRow + lx];
+        const t = clamp(1 - d / innerShadowSpan, 0, 1);
+        const val = Math.round(t * t * (3 - 2 * t) * 255);
+        if (val > beanEdgeDepthMap[gIdx]) beanEdgeDepthMap[gIdx] = val;
+      }
+    }
   });
 
-  return { beanIdMap, beanAlphaMap, beanRimAoMap, rimOwner };
+  return { beanIdMap, beanAlphaMap, beanRimAoMap, rimOwner, beanEdgeDepthMap };
 }
 
 async function decodeVariantBundle({ furUri, overhangMeta, beansMeta, webbingMeta = null, isSpready = false }, S) {
@@ -818,6 +897,7 @@ function renderPawVariantCanvas(variantKey, appearance = {}, paintDoc = null) {
     beanAlphaMap,
     beanRimAoMap,
     rimOwner,
+    beanEdgeDepthMap,
   } = variant;
 
   const canvas = document.createElement("canvas");
@@ -1085,13 +1165,14 @@ function renderPawVariantCanvas(variantKey, appearance = {}, paintDoc = null) {
     }
   }
 
-  // 把預乘緩衝與每像素肉球／毛縫 AO 索引表掛在離屏畫布上，零拷貝供 3D 法線凹陷打光讀取！
+  // 把預乘緩衝與每像素肉球／毛縫 AO／內緣毛影索引表掛在離屏畫布上，零拷貝供 3D 沉毛堆重打光讀取！
   canvas._pawPremul = premul;
   canvas._pawSize = S;
   canvas._pawBeanId = beanIdMap;
   canvas._pawBeanAlpha = beanAlphaMap;
   canvas._pawBeanRimAo = beanRimAoMap;
   canvas._pawRimOwner = rimOwner;
+  canvas._pawBeanEdgeDepth = beanEdgeDepthMap;
 
   if (recolorCache.size >= MAX_CACHE) {
     const oldestKey = recolorCache.keys().next().value;

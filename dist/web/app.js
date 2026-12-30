@@ -8211,9 +8211,9 @@ __exp["createPawAudioEngine"] = createPawAudioEngine;
 
 },
 "src/core/pawMeshWarp.js": function (__exp, __req) {
-// 管什麼：純 Canvas 2D 精準單顆肉球肌肉隔離彈簧網格（去果凍高阻尼軟肉 ζ≈0.73）、雙圖對位光學變形（Rest ⇄ Spready Toes 0 重影開花）、逐像素 3D 凹陷曲面法線重打光（左上主光暗壁＋右下內壁弧亮＋中心微血管泛白＋壓緣暖紅充血＋貼毛 AO 暗縫）與對位張指小指甲引擎。
-// 誰呼叫：pawPad.js、tests/core.test.mjs 與 tools/capture_qa_v15.mjs。
-// 關鍵數值：MESH_DIV = 24（25×25 = 625 質點，格距 21.3px 精準鎖定單顆肉球＋10–14px 鄰接毛邊）；kHome = 260, cDamp = 23.5（ζ ≈ 0.729 無果凍震盪）；60fps 零 WebGL。
+// 管什麼：純 Canvas 2D 精準單顆肉球肌肉隔離彈簧網格（單顆專屬 Q 彈回彈 ζ≈0.43 ＋ 鄰豆與手腕 0.000px 零串擾）、真實 3D 透視沉毛堆下沉（輕點 -3% → 長按軟底緩衝 -7%）與高毛緣環狀立體毛影（Fur-Bed Rim Shadow）重打光、19 點雙圖對位光學變形（Rest ⇄ Spready Toes 0 重影開花）與對位張指小指甲引擎。
+// 誰呼叫：pawPad.js、tests/core.test.mjs 與 tools/capture_qa_v151.mjs。
+// 關鍵數值：MESH_DIV = 24（25×25 = 625 質點，格距 21.3px 精準鎖定單顆肉球＋10–14px 鄰接毛邊）；單顆放開阻尼比 ζ = 0.43（+1.5%～+2.2% 飽滿浮回、非死黏土也非全掌果凍）；blanch <= 0.16 零虐貓感；60fps 零 WebGL。
 
 const { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BEAN_ORDER, PAW_SPREADY_ASSETS } = __req("src/core/pawAssets.js");
 
@@ -8228,28 +8228,43 @@ const MESH_DIV = 24;
 const MESH_COLS = MESH_DIV + 1; // 25
 const MESH_ROWS = MESH_DIV + 1; // 25
 
-// 物理阻尼常數匯出供單元測試檢核（基準阻尼比 ζ ≈ 0.735，徹底去果凍震盪）
-const MESH_K_HOME = 260;
-const MESH_C_DAMP = 23.8;
+// 單顆肉球專屬 Q 彈回彈物理常數（放開阻尼比 ζ = 0.43，僅活躍單顆飽滿彈回 +1.5%～+2.2%，鄰豆與手腕嚴格 0.000px！）
+const MESH_K_HOME = 320;
+const MESH_REBOUND_DAMPING_RATIO = 0.43;
+const MESH_HOLD_DAMPING_RATIO = 0.72;
+const MESH_C_DAMP = 2 * MESH_REBOUND_DAMPING_RATIO * Math.sqrt(MESH_K_HOME);
 const MESH_K_NEIGHBOR = 24;
 const MESH_DAMPING_RATIO = MESH_C_DAMP / (2 * Math.sqrt(MESH_K_HOME));
+const MAX_BLANCH_LEVEL = 0.16;
 
-// 按壓時間 → 類比深度力度曲線（force ∈ [0, 1]，絕不按下瞬間就爆頂！）
-// - 0–130ms（輕點）：0.12 → 0.35（90ms 約 0.30，極淺微凹、無泛白、快彈 ~110ms）
-// - 130–480ms（中壓）：0.35 → 0.72（350ms 約 0.61，連續下沉、3D 凹壁漸深、中速回彈 ~190ms）
-// - 480–1130ms（深壓）：0.72 → 1.00（950ms 約 0.98，帶黏滯緩沉、微血管泛白＋充血、記憶慢彈 ~290ms 併退白回血）
+// 按壓時間 → 溫柔軟底緩衝類比深度曲線（force ∈ [0, 0.85]，約 0.55–0.65s 即平緩達軟底飽和，絕不無止境死壓！）
+// - 0–130ms（輕點）：0.12 → 0.31（90ms ≈ 0.27，3D 溫柔微沉約 -3%，0 泛白、約 0.12s 輕快彈回）
+// - 130–380ms（中壓）：0.31 → 0.67（350ms ≈ 0.64，連續沉進毛堆、高毛緣環狀立體毛影漸深）
+// - 380–650ms（溫柔軟底緩衝）：0.67 → 0.84（650ms ≈ 0.84 沉縮約 -7%，之後平緩停於溫柔軟墊上限 ~0.85，絕不虐貓！）
 function computeAnalogForce(holdSec) {
   const t = Math.max(0, Number(holdSec) || 0);
   if (t <= 0.13) {
     const u = t / 0.13;
-    return 0.12 + 0.23 * (1 - Math.pow(1 - u, 1.4));
+    return 0.12 + 0.19 * (1 - Math.pow(1 - u, 1.35));
   }
-  if (t <= 0.48) {
-    const u = (t - 0.13) / 0.35;
-    return 0.35 + 0.37 * (1 - Math.pow(1 - u, 1.25));
+  if (t <= 0.38) {
+    const u = (t - 0.13) / 0.25;
+    return 0.31 + 0.36 * (1 - Math.pow(1 - u, 1.3));
   }
-  const u = clamp((t - 0.48) / 0.65, 0, 1);
-  return 0.72 + 0.28 * (1 - Math.pow(1 - u, 2.2));
+  const u = clamp((t - 0.38) / 0.28, 0, 1);
+  const softFloor = 0.67 + 0.17 * (1 - Math.pow(1 - u, 2.4));
+  const tail = t > 0.66 ? 0.01 * (1 - Math.exp(-(t - 0.66) * 3.0)) : 0;
+  return clamp(softFloor + tail, 0, 0.85);
+}
+
+// 類比深度 force → 真實 3D 透視往鏡頭後方內縮比例（含 24×24 網格鄰域補償：實測輕點 90ms ≈ -2.8%～-3.0%；溫柔深壓 650ms ≈ -6.9%～-7.5%）
+function computeSinkScaleForForce(force) {
+  const f = clamp(Number(force) || 0, 0, 0.9);
+  if (f <= 0.28) {
+    return 0.050 * (f / 0.28);
+  }
+  const u = clamp((f - 0.28) / (0.84 - 0.28), 0, 1);
+  return 0.050 + 0.031 * u;
 }
 
 const REST_BEANS = PAW_BEAN_ORDER.map((id) => PAW_BEAN_LAYERS[id]); // [main, toe0, toe1, toe2, toe3]
@@ -8543,12 +8558,14 @@ function createPawMeshState() {
     rows: MESH_ROWS,
     size: S,
     verts,
-    // 連續互動與 3D 法線重打光追蹤狀態（含類比深度 peakForce 與獨立微血管回血 blanchLevel）
+    // 連續互動與 3D 沉毛堆重打光追蹤狀態（含溫柔軟底 peakForce、極微 blanchLevel <= 0.16 與單顆飽滿彈回微光 reboundPlump）
     pressX: MAIN_META.cx,
     pressY: MAIN_META.cy,
     pressStrength: 0,
     peakForce: 0,
     blanchLevel: 0,
+    reboundPlump: 0,
+    releaseElapsed: 99,
     isPressing: false,
     activeBeanIdx: -1,
     lastBeanIdx: 0,
@@ -8561,50 +8578,47 @@ function createPawMeshState() {
   };
 }
 
-// 瞬間按下軟肉微衝量：嚴格乘上被按那一顆肉球的解剖肌肉遮罩 muscleW[beanIdx]，零全掌震波！
+// 瞬間按下溫柔 3D 初沉微衝量：嚴格乘上被按那一顆肉球的解剖肌肉遮罩 muscleW[beanIdx]，往中心溫柔內縮沉入毛堆（去外鼓放大感、0 全掌串擾！）
 function applyMeshSquishImpulse(mesh, x512, y512, padIdOrRadius = "palm", strength = 1) {
   const beanIdx = typeof padIdOrRadius === "string" ? padIdToBeanIndex(padIdOrRadius) : -1;
-  // 輕觸瞬間僅給極細微皮表初接觸感（避免輕點一下就過衝，把真正下壓留給按住時間漸進深化！）
-  const s = clamp(strength, 0.12, 0.85);
+  const s = clamp(strength, 0.10, 0.75);
   const isPalm = beanIdx === 0;
-  const radius = beanIdx >= 0 ? (isPalm ? 46 : 27) : clamp(Number(padIdOrRadius) || 32, 22, 48);
+  const radius = beanIdx >= 0 ? (isPalm ? 62 : 34) : clamp(Number(padIdOrRadius) || 32, 22, 48);
+  const beanMeta = beanIdx >= 0 ? REST_BEANS[beanIdx] : null;
+  const anchorX = beanMeta ? lerp(beanMeta.cx, x512, 0.35) : x512;
+  const anchorY = beanMeta ? lerp(beanMeta.cy, y512, 0.35) : y512;
 
   if (beanIdx >= 0) {
     mesh.activeBeanIdx = beanIdx;
     mesh.lastBeanIdx = beanIdx;
   }
+  mesh.reboundPlump = 0;
+  mesh.releaseElapsed = 99;
 
   for (const v of mesh.verts) {
     const zoneW = beanIdx >= 0 ? v.muscleW[beanIdx] : (1 - v.wristPin) * Math.exp(-Math.pow(Math.hypot(v.rx - x512, v.ry - y512) / radius, 2));
     if (zoneW <= 0.002) continue;
 
-    const ox = v.rx + v.dx - x512;
-    const oy = v.ry + v.dy - y512;
-    const dist = Math.hypot(ox, oy);
-    const rn = dist / radius;
-    const ring = Math.exp(-Math.pow((rn - 0.68) / 0.48, 2));
-    const corePull = Math.exp(-Math.pow(rn / 0.36, 2));
-    const nx = dist > 0.5 ? ox / dist : 0;
-    const ny = dist > 0.5 ? oy / dist : 0;
-
-    const radialKick = (ring * (isPalm ? 22 : 15) - corePull * 10) * s * zoneW;
-    v.vx += nx * radialKick;
-    v.vy += ny * radialKick + corePull * 11 * s * zoneW;
+    // 往肉球中心微縮＋極輕向下沉移，模擬指腹初接觸把這顆肉球輕輕按進毛堆
+    const ox = v.rx - anchorX;
+    const oy = v.ry - anchorY;
+    v.vx += -ox * 0.65 * s * zoneW;
+    v.vy += (-oy * 0.65 + (isPalm ? 16 : 12)) * s * zoneW;
   }
 }
 
-// 拖曳揉捏黏滯剪力：嚴格限制在 <= 8.5px（大掌墊）／<= 6.5px（單顆趾豆）並乘上該顆肉球遮罩！
+// 拖曳揉捏黏滯剪力：嚴格限制在 <= 7.5px（大掌墊）／<= 5.5px（單顆趾豆）並乘上該顆肉球遮罩！
 function applyMeshKneadImpulse(mesh, x512, y512, deltaX512, deltaY512, activePadId = null) {
-  const dx = clamp(deltaX512, -16, 16);
-  const dy = clamp(deltaY512, -16, 16);
+  const dx = clamp(deltaX512, -14, 14);
+  const dy = clamp(deltaY512, -14, 14);
   if (Math.hypot(dx, dy) < 0.15) return;
 
   const beanIdx = activePadId != null ? padIdToBeanIndex(activePadId) : mesh.activeBeanIdx;
   if (beanIdx < 0) return;
 
-  const maxShear = beanIdx === 0 ? 8.5 : 6.5;
-  mesh.kneadShearX = clamp(mesh.kneadShearX + dx * 0.42, -maxShear, maxShear);
-  mesh.kneadShearY = clamp(mesh.kneadShearY + dy * 0.42, -maxShear, maxShear);
+  const maxShear = beanIdx === 0 ? 7.5 : 5.5;
+  mesh.kneadShearX = clamp(mesh.kneadShearX + dx * 0.38, -maxShear, maxShear);
+  mesh.kneadShearY = clamp(mesh.kneadShearY + dy * 0.38, -maxShear, maxShear);
 
   const radius = beanIdx === 0 ? 58 : 34;
   for (const v of mesh.verts) {
@@ -8612,16 +8626,38 @@ function applyMeshKneadImpulse(mesh, x512, y512, deltaX512, deltaY512, activePad
     if (zoneW <= 0.002) continue;
     const d = Math.hypot(v.rx + v.dx - x512, v.ry + v.dy - y512);
     const w = Math.exp(-0.5 * (d / radius) * (d / radius)) * zoneW;
-    v.vx += dx * 7.5 * w;
-    v.vy += dy * 7.5 * w;
+    v.vx += dx * 6.5 * w;
+    v.vy += dy * 6.5 * w;
   }
 }
 
-// 鬆手平穩復位：徹底取消 v1.4.0 瘋狂反向果凍回踢（-14.5*dx），交由高阻尼 ζ≈0.73 軟肉彈簧飽滿平穩回彈！
+// 單顆肉球專屬 Q 彈飽滿回彈初速（嚴格限被按壓的那一顆 v.muscleW[beanIdx]，其餘 4 顆與手腕依舊 0.000px！）
 function applyMeshReleaseImpulse(mesh) {
+  const beanIdx = mesh.activeBeanIdx >= 0 ? mesh.activeBeanIdx : mesh.lastBeanIdx;
+  const peak = clamp(Math.max(mesh.peakForce, mesh.pressStrength), 0, 0.85);
+  const energy = clamp(peak / 0.84, 0.35, 1.0);
+  mesh.releaseElapsed = 0;
+
+  if (beanIdx < 0 || peak < 0.05) {
+    for (const v of mesh.verts) {
+      v.vx *= 0.5;
+      v.vy *= 0.5;
+    }
+    return;
+  }
+
+  // 給予該單一活躍肉球柔和飽滿的浮起回彈初速，搭配 ζ = 0.43 彈簧在 +95ms 呈現 +1.7%～+2.1% Q 彈浮回！
+  const reboundKick = lerp(8.2, 11.2, energy);
   for (const v of mesh.verts) {
-    v.vx *= 0.32;
-    v.vy *= 0.32;
+    const zoneW = v.muscleW[beanIdx];
+    if (zoneW <= 0.002) {
+      v.vx = 0;
+      v.vy = 0;
+      continue;
+    }
+    // 保留回彈方向慣性、不把速度砍死成 0.32×，改為朝原位外推飽滿浮起！
+    v.vx = v.vx * 0.42 - v.dx * reboundKick * zoneW;
+    v.vy = v.vy * 0.42 - v.dy * reboundKick * zoneW;
   }
 }
 
@@ -8665,34 +8701,33 @@ function stepPawMesh(
   const isHoldingBean = Boolean(down && activeMeta);
   mesh.isPressing = isHoldingBean;
 
-  const targetPress = isHoldingBean ? clamp(pressure, 0, 1) : 0;
+  const targetPress = isHoldingBean ? clamp(pressure, 0, 0.85) : 0;
   if (isHoldingBean) {
     const curGeom = getInterpolatedBeanGeometry(activeMeta.id, mesh.bloomAmount);
-    const relX = clamp(pointerX - curGeom.cx, -curGeom.rx * 0.85, curGeom.rx * 0.85);
-    const relY = clamp(pointerY - curGeom.cy, -curGeom.ry * 0.85, curGeom.ry * 0.85);
+    const relX = clamp(pointerX - curGeom.cx, -curGeom.rx * 0.72, curGeom.rx * 0.72);
+    const relY = clamp(pointerY - curGeom.cy, -curGeom.ry * 0.72, curGeom.ry * 0.72);
     const restTargetX = activeMeta.cx + relX;
     const restTargetY = activeMeta.cy + relY;
-    mesh.pressX = lerp(mesh.pressX, restTargetX, clamp(safeDt * 28, 0, 1));
-    mesh.pressY = lerp(mesh.pressY, restTargetY, clamp(safeDt * 28, 0, 1));
-    // 按壓時緊跟類比深度曲線，讓使用者肉眼看見肉球持續往下按陷！
-    mesh.pressStrength = lerp(mesh.pressStrength, targetPress, clamp(safeDt * 26, 0, 1));
+    mesh.pressX = lerp(mesh.pressX, restTargetX, clamp(safeDt * 24, 0, 1));
+    mesh.pressY = lerp(mesh.pressY, restTargetY, clamp(safeDt * 24, 0, 1));
+    // 按壓時溫柔順暢沉進毛堆，並達軟底緩衝飽和
+    mesh.pressStrength = lerp(mesh.pressStrength, targetPress, clamp(safeDt * 36, 0, 1));
     mesh.peakForce = Math.max(mesh.peakForce, mesh.pressStrength, targetPress);
-    // 微血管泛白只在深壓階段（force > 0.50）才緩緩浮現，輕點完全不泛白！
-    const targetBlanch = smoothstep(0.50, 0.95, mesh.pressStrength);
-    mesh.blanchLevel = lerp(mesh.blanchLevel, targetBlanch, clamp(safeDt * 11, 0, 1));
+    // 極微溫和透粉泛亮（上限嚴格壓在 <= 0.16，徹底告別「缺血虐貓」死白！）
+    const targetBlanch = smoothstep(0.56, 0.85, mesh.pressStrength) * 0.15;
+    mesh.blanchLevel = clamp(lerp(mesh.blanchLevel, targetBlanch, clamp(safeDt * 12, 0, 1)), 0, MAX_BLANCH_LEVEL);
+    mesh.reboundPlump = lerp(mesh.reboundPlump, 0, clamp(safeDt * 24, 0, 1));
+    mesh.releaseElapsed = 99;
   } else {
-    // 放開時依剛剛達到的最大壓深 peakForce 等比例決定回彈速度與微血管回血速度：
-    // 輕點（peak≈0.30）→ 快速輕巧回彈（~110ms）；中壓（~0.61）→ ~190ms；深壓（~0.98）→ 軟肉記憶慢彈（~290ms）併微血管緩慢退白回血！
-    const depthFrac = clamp((mesh.peakForce - 0.22) / 0.78, 0, 1);
-    const opticalDecayRate = lerp(22.5, 7.6, depthFrac);
-    const blanchRefillRate = lerp(18.0, 5.0, depthFrac);
+    // 放開時依最大壓深決定自然回浮節奏：輕點 ~0.12s 輕快浮回、長按 ~0.20–0.24s 溫柔飽滿彈回！
+    const depthFrac = clamp((mesh.peakForce - 0.22) / 0.62, 0, 1);
+    const opticalDecayRate = lerp(24.0, 13.5, depthFrac);
+    const blanchRefillRate = lerp(24.0, 14.0, depthFrac);
     mesh.pressStrength *= Math.exp(-safeDt * opticalDecayRate);
     mesh.blanchLevel *= Math.exp(-safeDt * blanchRefillRate);
+    if (mesh.releaseElapsed < 2.0) mesh.releaseElapsed += safeDt;
     if (mesh.pressStrength < 0.003) mesh.pressStrength = 0;
-    if (mesh.blanchLevel < 0.003) mesh.blanchLevel = 0;
-    if (mesh.pressStrength === 0 && mesh.blanchLevel === 0) {
-      mesh.peakForce = 0;
-    }
+    if (mesh.blanchLevel < 0.002) mesh.blanchLevel = 0;
   }
 
   if (inside && hoverPadId && !down) {
@@ -8701,17 +8736,15 @@ function stepPawMesh(
   }
   mesh.hoverStrength = lerp(mesh.hoverStrength, inside && hoverPadId && !down ? 1 : 0, clamp(safeDt * 12, 0, 1));
 
-  // 揉捏剪力在按住時保持真實皮表黏滯牽引（緩慢鬆弛），鬆手立刻回零！
-  const shearDecay = down ? Math.exp(-safeDt * 1.65) : Math.exp(-safeDt * 18.0);
+  // 揉捏剪力在按住時保持溫柔皮表黏滯牽引，鬆手快速回零
+  const shearDecay = down ? Math.exp(-safeDt * 1.8) : Math.exp(-safeDt * 20.0);
   mesh.kneadShearX *= shearDecay;
   mesh.kneadShearY *= shearDecay;
 
   const isPalmPress = resolvedBeanIdx === 0;
-  // 去放大鏡化解剖真實數值：大掌墊最大側鼓 6.4px、單顆趾豆 4.2px、核心微內凹＋Z 軸下沉感 2.6–3.4px！
-  const pressRadius = isPalmPress ? 54 : 31;
-  const bulgeAmp = isPalmPress ? 6.4 : 4.2;
-  const indentAmp = isPalmPress ? 3.4 : 2.7;
   const pressEff = isHoldingBean ? mesh.pressStrength : 0;
+  const sinkScale = computeSinkScaleForForce(pressEff) * (isPalmPress ? 0.90 : 1.0); // 輕點 ≈ -2.7%～-3.0% → 長按 ≈ -6.9%～-7.2%
+  const sinkDropY = (isPalmPress ? 2.4 : 1.9) * clamp(pressEff / 0.84, 0, 1); // 溫柔 Z 沉落差 1.5–2.5px
   const hoverBeanIdx = !down && hoverPadId ? padIdToBeanIndex(hoverPadId) : -1;
   const hoverEff = mesh.hoverStrength;
 
@@ -8722,10 +8755,18 @@ function stepPawMesh(
 
   const activeZoneIdx = resolvedBeanIdx >= 0 ? resolvedBeanIdx : mesh.lastBeanIdx;
 
-  // 動態彈簧剛性：按住往下壓時跟手紮實；放開時依 peakForce 等比例調軟（輕點快彈 110ms ⇄ 深壓記憶慢彈 290ms），全程鎖定高阻尼 ζ≈0.735 零果凍！
-  const depthFracSpring = clamp((mesh.peakForce - 0.22) / 0.78, 0, 1);
-  const dynamicKHome = isHoldingBean ? MESH_K_HOME : lerp(455, 178, depthFracSpring);
-  const dynamicCDamp = 2 * 0.735 * Math.sqrt(dynamicKHome);
+  // 動態彈簧參數：
+  // - 按住下沉階段：跟手平穩沉入毛堆（ζ_hold = 0.72，90ms 輕點即穩妥沉至 -3%、650ms 穩達 -7%）
+  // - 放開回彈階段：單顆專屬 Q 彈回彈（ζ = 0.43，輕點 ~0.12s 輕快彈回、長按 +95ms 飽滿浮起 +1.6%～+2.2% 並於 ~0.22s 柔和歸位！）
+  const depthFracSpring = clamp((mesh.peakForce - 0.22) / 0.62, 0, 1);
+  const dynamicKHome = isHoldingBean ? 640 : lerp(980, 640, depthFracSpring);
+  const dynamicZeta = isHoldingBean ? MESH_HOLD_DAMPING_RATIO : MESH_REBOUND_DAMPING_RATIO;
+  const dynamicCDamp = 2 * dynamicZeta * Math.sqrt(dynamicKHome);
+
+  // 計算 3D 透視下沉收斂中心（65% 肉球幾何中心 + 35% 指壓點，讓整顆肉球整體往毛堆裡均勻下沉並微向指腹傾靠）
+  const sinkAnchorX = activeMeta ? lerp(activeMeta.cx, mesh.pressX, 0.35) : mesh.pressX;
+  const sinkAnchorY = activeMeta ? lerp(activeMeta.cy, mesh.pressY, 0.35) : mesh.pressY;
+  const beanMaxR = activeMeta ? Math.max(activeMeta.rx, activeMeta.ry) : 40;
 
   for (let i = 0; i < verts.length; i += 1) {
     const v = verts[i];
@@ -8741,7 +8782,7 @@ function stepPawMesh(
     let tx = tremX * wristFree;
     let ty = (recoil512 + tremY) * wristFree;
 
-    // 1) 游標懸停某顆肉球：僅該顆肉球極細微迎觸（<= 1.1px），不驚動鄰豆！
+    // 1) 游標懸停某顆肉球：僅該顆肉球極細微迎觸（<= 1.0px），不驚動鄰豆！
     if (hoverEff > 0.01 && hoverBeanIdx >= 0) {
       const hw = v.muscleW[hoverBeanIdx] * hoverEff;
       if (hw > 0.002) {
@@ -8750,36 +8791,33 @@ function stepPawMesh(
         const hd = Math.hypot(hx, hy);
         const hnx = hd > 0.5 ? hx / hd : 0;
         const hny = hd > 0.5 ? hy / hd : 0;
-        tx += hnx * 0.9 * hw;
-        ty += (hny * 0.9 - 0.65) * hw;
+        tx += hnx * 0.75 * hw;
+        ty += (hny * 0.75 - 0.55) * hw;
       }
     }
 
-    // 2) 精準單顆肉球壓縮＋解剖比例側鼓＋克制揉捏剪力（嚴格乘以 v.muscleW[resolvedBeanIdx]！）
+    // 2) 真實 3D 透視沉毛堆下沉：被按到的那顆肉球本體（嚴格限 v.muscleW[resolvedBeanIdx]）向中心微縮下沉（-3% → -7%）
+    //    ＋ 1.5–2.5px 輕微向下沉移；外緣僅極克制柔軟微靠（<= 2.2px，徹底去放大感、零全掌串擾！）
     if (pressEff > 0.005 && resolvedBeanIdx >= 0) {
       const zoneW = v.muscleW[resolvedBeanIdx];
       if (zoneW > 0.002) {
-        const ox = v.rx - mesh.pressX;
-        const oy = v.ry - mesh.pressY;
+        const ox = v.rx - sinkAnchorX;
+        const oy = v.ry - sinkAnchorY;
         const dist = Math.hypot(ox, oy);
-        const rn = dist / pressRadius;
-        const nx = dist > 0.5 ? ox / dist : 0;
-        const ny = dist > 0.5 ? oy / dist : 0;
+        const rn = dist / Math.max(1, beanMaxR);
+        // 肉球本體均勻 3D 內縮；外緣毛圈（rn > 0.92）自然柔和收斂（<= 2.2px）絕不外鼓放大
+        const edgeSoftCap = rn <= 0.95 ? 1.0 : Math.exp(-Math.pow((rn - 0.95) / 0.45, 2));
+        const shrinkX = -ox * sinkScale * edgeSoftCap;
+        const shrinkY = -oy * sinkScale * edgeSoftCap;
+        // 中心略深一點點形成溫柔球面下沉，外緣自然跟沉
+        const dropProfile = 0.65 + 0.35 * Math.exp(-Math.pow(rn / 0.82, 2));
 
-        // 指腹內芯微內縮＋向下 Z 沉陷感；貼近豆緣的軟肉環僅做真實比例側鼓（絕無誇張放大鏡外撐！）
-        const coreIndent = Math.exp(-Math.pow(rn / 0.44, 2));
-        const outerBulge = Math.exp(-Math.pow((rn - 0.84) / 0.48, 2));
-        const radialPush = (outerBulge * bulgeAmp - coreIndent * indentAmp) * pressEff * zoneW;
-        tx += nx * radialPush;
-        ty += ny * radialPush + coreIndent * (isPalmPress ? 3.4 : 2.5) * pressEff * zoneW;
-
-        // 拖曳揉捏：僅黏滯拉動該顆肉球與 10px 鄰接毛邊
-        tx += mesh.kneadShearX * zoneW;
-        ty += mesh.kneadShearY * zoneW;
+        tx += (shrinkX + mesh.kneadShearX) * zoneW;
+        ty += (shrinkY + sinkDropY * dropProfile + mesh.kneadShearY) * zoneW;
       }
     }
 
-    // 3) 嚴格區域閘控鄰域耦合：只允許活躍肉球區內部平滑柔順，徹底阻止震波洩漏到其他肉球！
+    // 3) 嚴格區域閘控鄰域耦合：只允許活躍肉球區內部平滑柔順，徹底阻止震波洩漏到其餘 4 顆與手腕！
     const zoneGate = activeZoneIdx >= 0 ? v.muscleW[activeZoneIdx] : 0;
     let lapX = 0;
     let lapY = 0;
@@ -8817,7 +8855,7 @@ function stepPawMesh(
       }
     }
 
-    // 真實皮下軟肉高阻尼等比例回彈（全程 ζ ≈ 0.735，絕無果凍亂晃！）
+    // 單顆專屬彈簧阻尼積分（按住平穩沉毛堆 ζ=0.72；放開單顆 Q 彈飽滿回彈 ζ=0.43！）
     const kHome = dynamicKHome * (1 + v.wristPin * 1.2);
     const cDamp = dynamicCDamp * (1 + v.wristPin * 0.5);
     const fx = (tx - v.dx) * kHome + lapX * MESH_K_NEIGHBOR - v.vx * cDamp;
@@ -8833,6 +8871,45 @@ function stepPawMesh(
     v.dx = clamp(v.dx + v.vx * safeDt, -22, 22);
     v.dy = clamp(v.dy + v.vy * safeDt, -22, 22);
   }
+
+  // 追蹤放開後該顆活躍肉球的飽滿浮起量（reboundPlump ∈ [0, 1]），讓飽滿彈回瞬間同步亮出溫潤球面微光！
+  if (!isHoldingBean && mesh.lastBeanIdx >= 0) {
+    const lastId = PAW_BEAN_ORDER[mesh.lastBeanIdx] || "main";
+    const scaleNow = measureBeanRadialScale(mesh, lastId);
+    const overshootPct = Math.max(0, scaleNow - 1.0);
+    const targetPlump = clamp(overshootPct / 0.022, 0, 1);
+    mesh.reboundPlump = lerp(mesh.reboundPlump, targetPlump, clamp(safeDt * 26, 0, 1));
+    if (mesh.reboundPlump < 0.005) mesh.reboundPlump = 0;
+    if (mesh.pressStrength === 0 && mesh.blanchLevel === 0 && mesh.reboundPlump === 0 && mesh.releaseElapsed > 0.45) {
+      mesh.peakForce = 0;
+    }
+  }
+}
+
+// 精準量測指定肉球當前在 24×24 網格上的徑向縮放比（1.000 = 靜止，<1.0 = 3D 下沉內縮如 0.930/-7.0%，>1.0 = 放開飽滿浮起如 1.018/+1.8%）
+function measureBeanRadialScale(mesh, beanId = "main") {
+  const meta = PAW_BEAN_LAYERS[beanId];
+  if (!mesh || !meta) return 1;
+  let sumRest = 0;
+  let sumWarped = 0;
+  // 在肉球輪廓 0.72R 處取 12 個等角點，排除整體平移、精準量出純徑向縮放比！
+  const centerW = sampleWarpedPoint(mesh, meta.cx, meta.cy);
+  const samples = 12;
+  for (let k = 0; k < samples; k += 1) {
+    const a = (Math.PI * 2 * k) / samples;
+    const lx = Math.cos(a) * meta.rx * 0.72;
+    const ly = Math.sin(a) * meta.ry * 0.72;
+    const ca = Math.cos(meta.angle || 0);
+    const sa = Math.sin(meta.angle || 0);
+    const px = meta.cx + lx * ca - ly * sa;
+    const py = meta.cy + lx * sa + ly * ca;
+    const restR = Math.hypot(px - meta.cx, py - meta.cy);
+    const wp = sampleWarpedPoint(mesh, px, py);
+    const warpedR = Math.hypot(wp.x - centerW.x, wp.y - centerW.y);
+    sumRest += restR;
+    sumWarped += warpedR;
+  }
+  return sumRest > 1e-4 ? sumWarped / sumRest : 1;
 }
 
 // 雙線性插值查詢任意 512 基準座標在當前單顆肌肉變形網格上的精準偏移
@@ -8990,11 +9067,13 @@ function drawWarpedPawMesh(
   }
 
   const morphT = spreadyCanvas && spreadyCanvas._pawPremul ? clamp(bloomAmount, 0, 1) : 0;
-  const pressP = clamp(mesh.pressStrength || 0, 0, 1);
-  const blanchP = clamp(mesh.blanchLevel || 0, 0, 1);
-  const flushP = smoothstep(0.28, 0.92, Math.max(pressP, blanchP * 0.85));
-  const aoP = smoothstep(0.30, 0.95, pressP);
-  const needsPixelRelight = (pressP > 0.01 || blanchP > 0.01) && (mesh.activeBeanIdx >= 0 || mesh.lastBeanIdx >= 0);
+  const pressP = clamp(mesh.pressStrength || 0, 0, 0.86);
+  const depthNorm = clamp(pressP / 0.84, 0, 1);
+  const blanchP = clamp(mesh.blanchLevel || 0, 0, MAX_BLANCH_LEVEL);
+  const plumpP = clamp(mesh.reboundPlump || 0, 0, 1);
+  const flushP = smoothstep(0.16, 0.82, pressP);
+  const aoP = smoothstep(0.10, 0.84, pressP);
+  const needsPixelRelight = (pressP > 0.01 || blanchP > 0.005 || plumpP > 0.02) && (mesh.activeBeanIdx >= 0 || mesh.lastBeanIdx >= 0);
 
   const restPremul = restCanvas._pawPremul;
   const spreadyPremul = spreadyCanvas?._pawPremul || null;
@@ -9046,45 +9125,51 @@ function drawWarpedPawMesh(
     ensureMorphFieldGrid(cols, rows, div, srcS, morphT);
   }
 
-  // 準備逐像素 3D 法線凹陷重打光參數（嚴格只在被按到的那一顆肉球遮罩範圍與貼毛細縫計算！）
+  // 準備逐像素 3D 沉毛堆重打光參數（高毛緣環狀立體毛影 Fur-Bed Rim Shadow ＋ 柔和暖玫折光 ＋ 放開飽滿浮光，徹底零虐貓黑坑死白！）
   const activeBeanIdx = mesh.activeBeanIdx >= 0 ? mesh.activeBeanIdx : mesh.lastBeanIdx;
   const activeBeanCode = activeBeanIdx + 1; // 1=main, 2=toe0, 3=toe1, 4=toe2, 5=toe3
   const activeBeanId = PAW_BEAN_ORDER[activeBeanIdx] || "main";
   const isPalmActive = activeBeanIdx === 0;
-  const rIndent = isPalmActive ? 34.0 : 21.5;
+  const rIndent = isPalmActive ? 42.0 : 26.0;
   const invRIndent = 1 / rIndent;
 
-  // 計算當前按壓點在畫面空間（512）的真實接觸中心（疊加開花位移＋單顆肌肉網格位移）
+  // 計算當前活躍肉球與指壓點在畫面空間（512）的真實中心
   const restBeanMeta = REST_BEANS[activeBeanIdx] || MAIN_META;
   const curBeanGeom = getInterpolatedBeanGeometry(activeBeanId, morphT);
   const pressRelX = mesh.pressX - restBeanMeta.cx;
   const pressRelY = mesh.pressY - restBeanMeta.cy;
   const pressMeshW = hasMeshDisp ? sampleWarpedPoint(mesh, mesh.pressX, mesh.pressY) : { dx: 0, dy: 0 };
-  const pressCenterX = curBeanGeom.cx + pressRelX + pressMeshW.dx * 0.55;
-  const pressCenterY = curBeanGeom.cy + pressRelY + pressMeshW.dy * 0.55;
+  const pressCenterX = curBeanGeom.cx + pressRelX + pressMeshW.dx * 0.45;
+  const pressCenterY = curBeanGeom.cy + pressRelY + pressMeshW.dy * 0.45;
+  const beanCenterX = curBeanGeom.cx;
+  const beanCenterY = curBeanGeom.cy;
+  const beanSpanR = Math.max(16, Math.max(curBeanGeom.rx, curBeanGeom.ry));
 
-  // 緊湊重打光包圍框（超出此框完全不跑任何 exp/sqrt，單幀開銷 < 0.35ms！）
-  const relightRad = rIndent * 2.55;
-  const relightMinX = pressCenterX - relightRad;
-  const relightMaxX = pressCenterX + relightRad;
-  const relightMinY = pressCenterY - relightRad;
-  const relightMaxY = pressCenterY + relightRad;
+  // 包圍整顆活躍肉球＋16px 毛緣，確保 360° 環狀立體毛影完整零切角！
+  const beanBoxR = beanSpanR + 18;
+  const relightMinX = Math.min(beanCenterX - beanBoxR, pressCenterX - rIndent * 2.1);
+  const relightMaxX = Math.max(beanCenterX + beanBoxR, pressCenterX + rIndent * 2.1);
+  const relightMinY = Math.min(beanCenterY - beanBoxR, pressCenterY - rIndent * 2.1);
+  const relightMaxY = Math.max(beanCenterY + beanBoxR, pressCenterY + rIndent * 2.1);
 
   const isDarkBean = Boolean(beanStyle?.isDarkBean);
-  const shCol = beanStyle?.indentShadow || (isDarkBean ? [10, 5, 16] : [112, 34, 56]);
-  const blCol = beanStyle?.blanchCol || (isDarkBean ? [134, 114, 140] : [246, 224, 224]);
-  const flCol = beanStyle?.flushCol || (isDarkBean ? [128, 66, 104] : [226, 78, 106]);
-  const spCol = beanStyle?.velvetSpec || (isDarkBean ? [218, 198, 228] : [255, 244, 246]);
+  const shCol = beanStyle?.indentShadow || (isDarkBean ? [28, 18, 36] : [172, 82, 106]);
+  const furBedCol = beanStyle?.furBedShadow || (isDarkBean ? [12, 8, 18] : [126, 62, 80]);
+  const blCol = beanStyle?.blanchCol || (isDarkBean ? [148, 128, 154] : [255, 232, 238]);
+  const flCol = beanStyle?.flushCol || (isDarkBean ? [146, 88, 124] : [244, 120, 148]);
+  const spCol = beanStyle?.velvetSpec || (isDarkBean ? [220, 200, 230] : [255, 246, 248]);
 
   const restBeanIdMap = restCanvas._pawBeanId;
   const restBeanAlphaMap = restCanvas._pawBeanAlpha;
   const restRimAoMap = restCanvas._pawBeanRimAo;
   const restRimOwnerMap = restCanvas._pawRimOwner;
+  const restEdgeDepthMap = restCanvas._pawBeanEdgeDepth;
 
   const splayBeanIdMap = spreadyCanvas?._pawBeanId || null;
   const splayBeanAlphaMap = spreadyCanvas?._pawBeanAlpha || null;
   const splayRimAoMap = spreadyCanvas?._pawRimAo || null;
   const splayRimOwnerMap = spreadyCanvas?._pawRimOwner || null;
+  const splayEdgeDepthMap = spreadyCanvas?._pawBeanEdgeDepth || null;
 
   const out = buf.imgData.data;
   out.fill(0);
@@ -9274,97 +9359,133 @@ function drawWarpedPawMesh(
       let gOut = pg * invA;
       let bOut = pb * invA;
 
-      // 步驟 3：逐像素 3D 表面法線凹陷重打光（嚴格只在被按到的那一顆肉球遮罩與緊鄰毛縫內計算！）
+      // 步驟 3：逐像素 3D 沉毛堆重打光（高毛緣立體環狀毛影 Fur-Bed Rim Shadow ＋ 柔和暖粉折光 ＋ 極微柔光內收 ＋ 放開飽滿浮光！）
       if (inRelightY && destX >= relightMinX && destX <= relightMaxX && maskU >= 0 && maskU < srcMax && maskV >= 0 && maskV < srcMax) {
         const mIdx = (maskV | 0) * srcS + (maskU | 0);
         const bIdArr = useSplayMask && splayBeanIdMap ? splayBeanIdMap : restBeanIdMap;
         const bAlphaArr = useSplayMask && splayBeanAlphaMap ? splayBeanAlphaMap : restBeanAlphaMap;
         const rimAoArr = useSplayMask && splayRimAoMap ? splayRimAoMap : restRimAoMap;
         const rimOwnArr = useSplayMask && splayRimOwnerMap ? splayRimOwnerMap : restRimOwnerMap;
+        const edgeDepthArr = useSplayMask && splayEdgeDepthMap ? splayEdgeDepthMap : restEdgeDepthMap;
 
         const beanMask = bIdArr && bIdArr[mIdx] === activeBeanCode ? bAlphaArr[mIdx] / 255 : 0;
         const rimAoMask = rimOwnArr && rimOwnArr[mIdx] === activeBeanCode ? rimAoArr[mIdx] / 255 : 0;
+        const edgeRing = edgeDepthArr && beanMask > 0.02 ? edgeDepthArr[mIdx] / 255 : 0;
 
         if (beanMask > 0.02) {
-          const rx = destX - pressCenterX;
-          // 略呈自然指腹微橢圓比例（y 方向微長 1.07），避免過於生硬的機械正圓坑！
-          const ry = (destY - pressCenterY) * 0.94;
-          const dist = Math.hypot(rx, ry);
-          const u = dist * invRIndent;
+          // 3a) 整體 3D 沉入毛堆高度明度差（讓下沉的單顆肉球自然與周圍較高毛面與鄰豆拉出立體 Z 軸落差，絕非瘀青！）
+          if (depthNorm > 0.01) {
+            const zDim = depthNorm * beanMask * (isDarkBean ? 0.09 : 0.11);
+            rOut = rOut + (shCol[0] - rOut) * zDim;
+            gOut = gOut + (shCol[1] - gOut) * zDim;
+            bOut = bOut + (shCol[2] - bOut) * zDim;
+          }
 
-          if (u < 2.40) {
-            // 柔順擬真皮下脂肪凹坑高度場 H(u) 與周圍擠起軟唇環（比幾何球面更柔和肉感！）
-            const ePit = Math.exp(-(u * u) / 0.64);
-            const lipD = u - 1.08;
-            const eLip = Math.exp(-(lipD * lipD) / 0.36);
-            const dHdu = (2 * u / 0.64) * ePit - 0.34 * (2 * lipD / 0.36) * eLip;
-
-            // 由解析斜率建立逐像素 3D 單位表面法線 N = normalize(-dH/dx, -dH/dy, 1)
-            const slope = dHdu * pressP * (isDarkBean ? 0.86 : 0.80);
-            const nxDir = dist > 0.25 ? rx / dist : 0;
-            const nyDir = dist > 0.25 ? ry / dist : 0;
-            const nxRaw = -nxDir * slope;
-            const nyRaw = -nyDir * slope;
-            const invN = 1 / Math.sqrt(nxRaw * nxRaw + nyRaw * nyRaw + 1);
-            const Nx = nxRaw * invN;
-            const Ny = nyRaw * invN;
-            const Nz = invN;
-
-            // 左上主光 L 投影（deltaL < 0 → 凹坑左上內壁背光成影；deltaL > 0 → 凹坑右下內壁＆左上軟唇迎光弧亮！）
-            const ndotl = Nx * LIGHT_X + Ny * LIGHT_Y + Nz * LIGHT_Z;
-            const deltaL = ndotl - LIGHT_Z;
-
-            // 3a) 受壓最深中心處微血管泛白降飽和（Capillary Blanching：僅深壓浮現、放開後比幾何稍慢退白回血！）
-            const blanchW = Math.exp(-(u * u) / 0.25) * blanchP * beanMask * (isDarkBean ? 0.20 : 0.30);
-            if (blanchW > 0.004) {
-              rOut = rOut + (blCol[0] - rOut) * blanchW;
-              gOut = gOut + (blCol[1] - gOut) * blanchW;
-              bOut = bOut + (blCol[2] - bOut) * blanchW;
+          // 3b) 核心視覺焦點：高毛緣投下之立體環狀毛影（Fur-Bed Rim Shadow）
+          //     周圍比肉球更高的蓬鬆毛堆從左上主光方向往肉球外緣投下立體環狀柔影，深淺隨下沉進度平滑加深！
+          if (edgeRing > 0.01 && depthNorm > 0.01) {
+            const dirDot = ((destX - beanCenterX) * LIGHT_X + (destY - beanCenterY) * LIGHT_Y) / beanSpanR;
+            const furWallFactor = clamp(0.76 + 0.46 * dirDot, 0.48, 1.26);
+            const furBedW = clamp(
+              edgeRing * (0.12 + 0.40 * depthNorm) * furWallFactor * beanMask,
+              0,
+              isDarkBean ? 0.56 : 0.48,
+            );
+            if (furBedW > 0.004) {
+              rOut = rOut + (furBedCol[0] - rOut) * furBedW;
+              gOut = gOut + (furBedCol[1] - gOut) * furBedW;
+              bOut = bOut + (furBedCol[2] - bOut) * furBedW;
             }
+          }
 
-            // 3b) 緊鄰凹坑外緣擠起軟唇圈溫潤充血暖紅（Rosy Rim Flush：中壓起漸現、深壓與回血期更溫潤！）
-            const flushRing = Math.exp(-Math.pow((u - 0.96) / 0.38, 2)) * flushP * beanMask * (isDarkBean ? 0.26 : 0.30);
-            if (flushRing > 0.004) {
-              rOut = rOut + (flCol[0] - rOut) * flushRing;
-              gOut = gOut + (flCol[1] - gOut) * flushRing;
-              bOut = bOut + (flCol[2] - bOut) * flushRing;
-            }
+          // 3c) 溫柔指腹 3D 緩曲面折光（取消機械外唇白環、暗壁壓在 ~40% 鎖暖玫色相、零硬凹黑坑與死白！）
+          if (pressP > 0.01 || blanchP > 0.005) {
+            const rx = destX - pressCenterX;
+            const ry = (destY - pressCenterY) * 0.94;
+            const dist = Math.hypot(rx, ry);
+            const u = dist * invRIndent;
 
-            // 3c) 3D 凹坑左上暗壁（深暖玫／深可可立體陰影，絕非髒灰黑！）＋ 碗底環境遮蔽
-            const wallDark = deltaL < 0 ? -deltaL : 0;
-            const pitDepthAO = ePit * 0.22 * pressP;
-            const shadeW = clamp((wallDark * (isDarkBean ? 1.15 : 0.98) + pitDepthAO) * beanMask, 0, isDarkBean ? 0.74 : 0.64);
-            if (shadeW > 0.004) {
-              rOut = rOut + (shCol[0] - rOut) * shadeW;
-              gOut = gOut + (shCol[1] - gOut) * shadeW;
-              bOut = bOut + (shCol[2] - bOut) * shadeW;
-            }
+            if (u < 2.25) {
+              const ePit = Math.exp(-(u * u) / 1.35);
+              // 單調平滑廣幅指腹緩弧（徹底移除 eLip 外唇突起環，避免深色肉球出現人造白圈！）
+              const dHdu = (2 * u / 1.35) * ePit;
 
-            // 3d) 凹坑右下迎光內壁與左上鼓起軟唇肩線：Blinn-Phong 絲絨弧形高光
-            if (deltaL > 0) {
-              const ndoth = Math.max(0, Nx * HALF_X + Ny * HALF_Y + Nz * HALF_Z);
-              const velvetPow = Math.pow(ndoth, isDarkBean ? 11 : 15);
-              const rimMask = smoothstep(0.16, 0.56, u);
-              const specW = clamp(
-                (deltaL * (isDarkBean ? 0.62 : 0.46) + velvetPow * (0.48 + 0.52 * deltaL) * rimMask * pressP * (isDarkBean ? 0.66 : 0.48)) * beanMask,
-                0,
-                isDarkBean ? 0.62 : 0.50,
-              );
-              if (specW > 0.004) {
-                rOut = rOut + (spCol[0] - rOut) * specW;
-                gOut = gOut + (spCol[1] - gOut) * specW;
-                bOut = bOut + (spCol[2] - bOut) * specW;
+              // 溫柔淺弧斜率（非鋼球硬凹洞）
+              const slope = dHdu * pressP * (isDarkBean ? 0.30 : 0.28);
+              const nxDir = dist > 0.25 ? rx / dist : 0;
+              const nyDir = dist > 0.25 ? ry / dist : 0;
+              const nxRaw = -nxDir * slope;
+              const nyRaw = -nyDir * slope;
+              const invN = 1 / Math.sqrt(nxRaw * nxRaw + nyRaw * nyRaw + 1);
+              const Nx = nxRaw * invN;
+              const Ny = nyRaw * invN;
+              const Nz = invN;
+
+              const ndotl = Nx * LIGHT_X + Ny * LIGHT_Y + Nz * LIGHT_Z;
+              const deltaL = ndotl - LIGHT_Z;
+
+              // 極微溫和透粉泛亮（blanchP <= 0.16，實際混合 < 2.5%，徹底告別缺血死白！）
+              const blanchW = Math.exp(-(u * u) / 0.42) * blanchP * beanMask * (isDarkBean ? 0.10 : 0.15);
+              if (blanchW > 0.003) {
+                rOut = rOut + (blCol[0] - rOut) * blanchW;
+                gOut = gOut + (blCol[1] - gOut) * blanchW;
+                bOut = bOut + (blCol[2] - bOut) * blanchW;
               }
+
+              // 柔和暖粉次表面折光（讓下沉的肉球保持活體溫潤嫩粉，毫無瘀青感！）
+              const warmBounce = Math.exp(-Math.pow((u - 0.65) / 0.65, 2)) * flushP * beanMask * (isDarkBean ? 0.12 : 0.16);
+              if (warmBounce > 0.004) {
+                rOut = rOut + (flCol[0] - rOut) * warmBounce;
+                gOut = gOut + (flCol[1] - gOut) * warmBounce;
+                bOut = bOut + (flCol[2] - bOut) * warmBounce;
+              }
+
+              // 溫柔暖玫暗壁（原暗度 ~40%，柔和過渡不黑紫）
+              const wallDark = deltaL < 0 ? -deltaL : 0;
+              const pitSoftAO = ePit * 0.065 * pressP;
+              const shadeW = clamp((wallDark * (isDarkBean ? 0.42 : 0.38) + pitSoftAO) * beanMask, 0, isDarkBean ? 0.28 : 0.23);
+              if (shadeW > 0.004) {
+                rOut = rOut + (shCol[0] - rOut) * shadeW;
+                gOut = gOut + (shCol[1] - gOut) * shadeW;
+                bOut = bOut + (shCol[2] - bOut) * shadeW;
+              }
+
+              // 球面柔光微微內收：極克制右下緩斜絲絨折射光澤（絕無生硬白圈！）
+              if (deltaL > 0) {
+                const ndoth = Math.max(0, Nx * HALF_X + Ny * HALF_Y + Nz * HALF_Z);
+                const velvetPow = Math.pow(ndoth, isDarkBean ? 12 : 16);
+                const rimMask = smoothstep(0.24, 0.72, u);
+                const specW = clamp(
+                  (deltaL * (isDarkBean ? 0.16 : 0.16) + velvetPow * deltaL * rimMask * pressP * (isDarkBean ? 0.16 : 0.15)) * beanMask,
+                  0,
+                  isDarkBean ? 0.18 : 0.16,
+                );
+                if (specW > 0.004) {
+                  rOut = rOut + (spCol[0] - rOut) * specW;
+                  gOut = gOut + (spCol[1] - gOut) * specW;
+                  bOut = bOut + (spCol[2] - bOut) * specW;
+                }
+              }
+            }
+          }
+
+          // 3d) 放開飽滿彈回瞬間：單顆肉球微幅浮回毛面時透出一絲圓潤暖嫩球面光澤！
+          if (plumpP > 0.02) {
+            const domeW = (1 - edgeRing * 0.72) * plumpP * beanMask * (isDarkBean ? 0.14 : 0.10);
+            if (domeW > 0.004) {
+              rOut = rOut + (spCol[0] - rOut) * domeW;
+              gOut = gOut + (spCol[1] - gOut) * domeW;
+              bOut = bOut + (spCol[2] - bOut) * domeW;
             }
           }
         }
 
-        // 3e) 受壓肉球貼毛處細縫環境遮蔽 AO（輕點保持清透，中深壓時讓肉球真實「陷進周圍毛叢裡」！）
+        // 3e) 肉球外緊鄰毛根 0..9px 環狀毛窩柔影（與內側 Fur-Bed Rim Shadow 無縫銜接，把肉球溫柔托進毛堆裡！）
         if (rimAoMask > 0.02 && aoP > 0.01) {
-          const aoW = rimAoMask * aoP * (isDarkBean ? 0.36 : 0.26);
-          rOut = rOut * (1 - aoW * 0.88) + shCol[0] * (aoW * 0.14);
-          gOut = gOut * (1 - aoW * 0.94) + shCol[1] * (aoW * 0.10);
-          bOut = bOut * (1 - aoW * 0.96) + shCol[2] * (aoW * 0.10);
+          const aoW = rimAoMask * aoP * (isDarkBean ? 0.38 : 0.30);
+          rOut = rOut * (1 - aoW * 0.85) + furBedCol[0] * (aoW * 0.22);
+          gOut = gOut * (1 - aoW * 0.90) + furBedCol[1] * (aoW * 0.18);
+          bOut = bOut * (1 - aoW * 0.92) + furBedCol[2] * (aoW * 0.18);
         }
       }
 
@@ -9387,14 +9508,14 @@ function drawWarpedPawMesh(
   ctx.restore();
 }
 
-// --- 極克制觸覺輔助光暈（無進度條、無文字、無粗糙紅圓：僅懸停微光＋按住往下壓時極淡向內微縮深度柔圈） ---
+// --- 極克制觸覺輔助光暈（無進度條、無文字、無人造白霧圓圈：僅保留游標懸停微亮迎觸柔光，按壓完全交由真實 3D 沉毛堆物理與環狀毛影呈現！） ---
 
 function drawTactileShadingOverlay(ctx, mesh, dstX, dstY, dstW, dstH) {
   if (!mesh) return;
   const sx = dstW / mesh.size;
   const sy = dstH / mesh.size;
 
-  // 1) 懸停微亮迎觸柔光
+  // 僅懸停微亮迎觸柔光
   if (mesh.hoverStrength > 0.02 && mesh.pressStrength < 0.08) {
     const wp = sampleWarpedPoint(mesh, mesh.hoverX, mesh.hoverY);
     const hx = dstX + wp.x * sx;
@@ -9402,38 +9523,11 @@ function drawTactileShadingOverlay(ctx, mesh, dstX, dstY, dstW, dstH) {
     const hr = 22 * sx;
     ctx.save();
     const hg = ctx.createRadialGradient(hx, hy, 2, hx, hy, hr);
-    hg.addColorStop(0, `rgba(255, 252, 253, ${(0.14 * mesh.hoverStrength).toFixed(3)})`);
+    hg.addColorStop(0, `rgba(255, 252, 253, ${(0.12 * mesh.hoverStrength).toFixed(3)})`);
     hg.addColorStop(1, "rgba(255, 252, 253, 0)");
     ctx.fillStyle = hg;
     ctx.beginPath();
     ctx.arc(hx, hy, hr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    return;
-  }
-
-  // 2) 按住持續下壓時：純柔霧無硬線的向內微縮深度光暈（完全不用 stroke 圓線，100% 維持照片真實質感！）
-  if (mesh.isPressing && mesh.pressStrength > 0.16) {
-    const p = clamp(mesh.pressStrength, 0, 1);
-    const activeBeanIdx = mesh.activeBeanIdx >= 0 ? mesh.activeBeanIdx : mesh.lastBeanIdx;
-    const activeBeanId = PAW_BEAN_ORDER[activeBeanIdx] || "main";
-    const restMeta = REST_BEANS[activeBeanIdx] || MAIN_META;
-    const curGeom = getInterpolatedBeanGeometry(activeBeanId, mesh.bloomAmount || 0);
-    const wp = sampleWarpedPoint(mesh, mesh.pressX, mesh.pressY);
-    const cx = dstX + (curGeom.cx + (mesh.pressX - restMeta.cx) + wp.dx * 0.55) * sx;
-    const cy = dstY + (curGeom.cy + (mesh.pressY - restMeta.cy) + wp.dy * 0.55) * sy;
-
-    const baseR = (activeBeanIdx === 0 ? 34 : 21) * sx;
-    const ringR = baseR * lerp(1.06, 0.68, p);
-    const alpha = lerp(0.03, 0.08, p);
-    ctx.save();
-    const softG = ctx.createRadialGradient(cx, cy, ringR * 0.68, cx, cy, ringR * 1.18);
-    softG.addColorStop(0, "rgba(255, 248, 250, 0)");
-    softG.addColorStop(0.55, `rgba(255, 248, 250, ${alpha.toFixed(3)})`);
-    softG.addColorStop(1, "rgba(255, 248, 250, 0)");
-    ctx.fillStyle = softG;
-    ctx.beginPath();
-    ctx.arc(cx, cy, ringR * 1.18, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -9552,10 +9646,14 @@ __exp["MESH_DIV"] = MESH_DIV;
 __exp["MESH_COLS"] = MESH_COLS;
 __exp["MESH_ROWS"] = MESH_ROWS;
 __exp["MESH_K_HOME"] = MESH_K_HOME;
+__exp["MESH_REBOUND_DAMPING_RATIO"] = MESH_REBOUND_DAMPING_RATIO;
+__exp["MESH_HOLD_DAMPING_RATIO"] = MESH_HOLD_DAMPING_RATIO;
 __exp["MESH_C_DAMP"] = MESH_C_DAMP;
 __exp["MESH_K_NEIGHBOR"] = MESH_K_NEIGHBOR;
 __exp["MESH_DAMPING_RATIO"] = MESH_DAMPING_RATIO;
+__exp["MAX_BLANCH_LEVEL"] = MAX_BLANCH_LEVEL;
 __exp["computeAnalogForce"] = computeAnalogForce;
+__exp["computeSinkScaleForForce"] = computeSinkScaleForForce;
 __exp["padIdToBeanIndex"] = padIdToBeanIndex;
 __exp["evaluateMorphVectorAt"] = evaluateMorphVectorAt;
 __exp["getInterpolatedBeanGeometry"] = getInterpolatedBeanGeometry;
@@ -9564,6 +9662,7 @@ __exp["applyMeshSquishImpulse"] = applyMeshSquishImpulse;
 __exp["applyMeshKneadImpulse"] = applyMeshKneadImpulse;
 __exp["applyMeshReleaseImpulse"] = applyMeshReleaseImpulse;
 __exp["stepPawMesh"] = stepPawMesh;
+__exp["measureBeanRadialScale"] = measureBeanRadialScale;
 __exp["sampleWarpedPoint"] = sampleWarpedPoint;
 __exp["computeBeanIsolationMetrics"] = computeBeanIsolationMetrics;
 __exp["computeMeshMetrics"] = computeMeshMetrics;
@@ -9617,13 +9716,14 @@ const BEAN_RAMPS = {
     spec: [255, 246, 248],
     specGain: 0.42,
     webbing: [228, 134, 152],
-    indentShadow: [112, 34, 56],
-    blanchCol: [246, 224, 224],
-    flushCol: [226, 78, 106],
-    velvetSpec: [255, 244, 246],
+    indentShadow: [172, 82, 106],
+    furBedShadow: [126, 62, 80],
+    blanchCol: [255, 232, 238],
+    flushCol: [244, 120, 148],
+    velvetSpec: [255, 246, 248],
     isDarkBean: false,
-    flushRgba: "rgba(255, 86, 120, 0.28)",
-    dimpleRgba: "rgba(138, 36, 62, 0.28)",
+    flushRgba: "rgba(255, 118, 146, 0.22)",
+    dimpleRgba: "rgba(166, 76, 100, 0.20)",
   },
   peach: {
     shadow: [184, 94, 100],
@@ -9632,13 +9732,14 @@ const BEAN_RAMPS = {
     spec: [255, 247, 244],
     specGain: 0.42,
     webbing: [232, 140, 148],
-    indentShadow: [120, 40, 50],
-    blanchCol: [248, 228, 220],
-    flushCol: [232, 86, 98],
-    velvetSpec: [255, 246, 242],
+    indentShadow: [180, 90, 96],
+    furBedShadow: [134, 68, 74],
+    blanchCol: [255, 236, 232],
+    flushCol: [248, 126, 134],
+    velvetSpec: [255, 247, 244],
     isDarkBean: false,
-    flushRgba: "rgba(255, 96, 114, 0.28)",
-    dimpleRgba: "rgba(142, 42, 54, 0.26)",
+    flushRgba: "rgba(255, 126, 136, 0.22)",
+    dimpleRgba: "rgba(172, 84, 90, 0.20)",
   },
   mauve: {
     shadow: [104, 68, 84],
@@ -9647,13 +9748,14 @@ const BEAN_RAMPS = {
     spec: [246, 224, 234],
     specGain: 0.46,
     webbing: [166, 112, 132],
-    indentShadow: [52, 24, 40],
-    blanchCol: [216, 194, 202],
-    flushCol: [188, 84, 118],
-    velvetSpec: [246, 226, 236],
+    indentShadow: [98, 60, 78],
+    furBedShadow: [70, 44, 58],
+    blanchCol: [230, 208, 216],
+    flushCol: [204, 114, 144],
+    velvetSpec: [246, 228, 238],
     isDarkBean: false,
-    flushRgba: "rgba(232, 106, 142, 0.26)",
-    dimpleRgba: "rgba(68, 30, 48, 0.30)",
+    flushRgba: "rgba(224, 120, 150, 0.22)",
+    dimpleRgba: "rgba(92, 54, 72, 0.22)",
   },
   rose: {
     shadow: [112, 62, 76],
@@ -9662,13 +9764,14 @@ const BEAN_RAMPS = {
     spec: [250, 230, 235],
     specGain: 0.44,
     webbing: [176, 108, 124],
-    indentShadow: [58, 22, 36],
-    blanchCol: [224, 194, 198],
-    flushCol: [198, 76, 102],
-    velvetSpec: [250, 230, 236],
+    indentShadow: [108, 60, 76],
+    furBedShadow: [78, 44, 56],
+    blanchCol: [238, 212, 216],
+    flushCol: [214, 106, 130],
+    velvetSpec: [250, 232, 238],
     isDarkBean: false,
-    flushRgba: "rgba(236, 102, 128, 0.26)",
-    dimpleRgba: "rgba(74, 28, 42, 0.30)",
+    flushRgba: "rgba(230, 114, 138, 0.22)",
+    dimpleRgba: "rgba(100, 54, 70, 0.22)",
   },
   mochaPlum: {
     shadow: [30, 21, 35],
@@ -9677,13 +9780,14 @@ const BEAN_RAMPS = {
     spec: [206, 182, 216],
     specGain: 0.52,
     webbing: [96, 66, 86],
-    indentShadow: [10, 5, 16],
-    blanchCol: [134, 114, 140],
-    flushCol: [128, 66, 104],
-    velvetSpec: [218, 198, 228],
+    indentShadow: [28, 18, 36],
+    furBedShadow: [12, 8, 18],
+    blanchCol: [148, 128, 154],
+    flushCol: [146, 88, 124],
+    velvetSpec: [220, 200, 230],
     isDarkBean: true,
-    flushRgba: "rgba(196, 110, 172, 0.28)",
-    dimpleRgba: "rgba(12, 6, 18, 0.38)",
+    flushRgba: "rgba(196, 120, 174, 0.22)",
+    dimpleRgba: "rgba(22, 14, 28, 0.26)",
   },
   sealMocha: {
     shadow: [34, 22, 18],
@@ -9692,13 +9796,14 @@ const BEAN_RAMPS = {
     spec: [214, 192, 182],
     specGain: 0.50,
     webbing: [108, 72, 64],
-    indentShadow: [14, 7, 5],
-    blanchCol: [148, 124, 114],
-    flushCol: [144, 74, 58],
-    velvetSpec: [224, 204, 196],
+    indentShadow: [32, 20, 16],
+    furBedShadow: [16, 10, 8],
+    blanchCol: [160, 136, 126],
+    flushCol: [160, 96, 78],
+    velvetSpec: [226, 206, 198],
     isDarkBean: true,
-    flushRgba: "rgba(202, 116, 98, 0.26)",
-    dimpleRgba: "rgba(16, 8, 6, 0.38)",
+    flushRgba: "rgba(202, 124, 104, 0.22)",
+    dimpleRgba: "rgba(24, 14, 10, 0.26)",
   },
 };
 
@@ -10062,12 +10167,13 @@ function imageToPixelData(img, w, h) {
   return ctx.getImageData(0, 0, w, h);
 }
 
-// 依單套素材（閉掌或張開）預算每像素肉球 ID（1..5）、精確豆面遮罩 beanAlpha 與緊鄰毛縫環境遮蔽 rimAo
+// 依單套素材（閉掌或張開）預算每像素肉球 ID（1..5）、精確豆面遮罩 beanAlpha、貼毛細縫 rimAo 與肉球內緣環狀毛影深度 beanEdgeDepth
 function buildBeanRelightMaps(S, beans) {
   const nPix = S * S;
   const beanIdMap = new Uint8Array(nPix);
   const beanAlphaMap = new Uint8Array(nPix);
   const beanRimAoMap = new Uint8Array(nPix);
+  const beanEdgeDepthMap = new Uint8Array(nPix);
 
   // 1) 填入 5 顆肉球的精準像素遮罩（id: 1=main, 2=toe0, 3=toe1, 4=toe2, 5=toe3）
   PAW_BEAN_ORDER.forEach((id, bIdx) => {
@@ -10090,9 +10196,9 @@ function buildBeanRelightMaps(S, beans) {
     }
   });
 
-  // 2) 建立每顆肉球緊鄰 0..6px 貼毛細縫 AO 帶（讓受壓肉球邊緣陷進毛窩裡更立體！）
+  // 2) 建立每顆肉球緊鄰 0..9px 貼毛外細縫 AO 帶（肉球沉入毛堆時周圍毛根立體暗縫）
   const rimOwner = new Uint8Array(beanIdMap);
-  const rimR = 6;
+  const rimR = 9;
   PAW_BEAN_ORDER.forEach((id, bIdx) => {
     const code = bIdx + 1;
     const { meta } = beans[id];
@@ -10107,7 +10213,7 @@ function buildBeanRelightMaps(S, beans) {
         const idx = row + x;
         const a = beanAlphaMap[idx];
         // 肉球外緣半透明交界帶（直接得最強毛縫權重）
-        if (beanIdMap[idx] === code && a > 6 && a < 238) {
+        if (beanIdMap[idx] === code && a > 6 && a < 240) {
           const edgeStrength = Math.round(Math.sin((a / 255) * Math.PI) * 255);
           if (edgeStrength > beanRimAoMap[idx]) {
             beanRimAoMap[idx] = edgeStrength;
@@ -10116,7 +10222,7 @@ function buildBeanRelightMaps(S, beans) {
           continue;
         }
         if (a >= 16) continue;
-        // 在肉球外緊鄰 6px 內找最近肉球像素距離
+        // 在肉球外緊鄰 9px 內找最近肉球像素距離
         let minD2 = 999;
         const ky0 = Math.max(0, y - rimR);
         const ky1 = Math.min(S - 1, y + rimR);
@@ -10136,7 +10242,7 @@ function buildBeanRelightMaps(S, beans) {
         if (minD2 <= rimR * rimR) {
           const d = Math.sqrt(minD2);
           const w = clamp(1 - d / rimR, 0, 1);
-          const aoVal = Math.round(w * w * 220);
+          const aoVal = Math.round(Math.pow(w, 1.55) * 235);
           if (aoVal > beanRimAoMap[idx]) {
             beanRimAoMap[idx] = aoVal;
             rimOwner[idx] = code;
@@ -10144,9 +10250,81 @@ function buildBeanRelightMaps(S, beans) {
         }
       }
     }
+
+    // 3) 2-pass Chamfer 距離場計算肉球內側到高毛緣的像素距離（0..12px → 環狀毛影權重 255..0）
+    //    下壓時周圍高起的毛堆會在肉球外緣內側投下立體柔和環狀毛影（Fur-Bed Rim Shadow）！
+    const pad = 2;
+    const bx0 = Math.max(1, meta.x - pad);
+    const by0 = Math.max(1, meta.y - pad);
+    const bx1 = Math.min(S - 2, meta.x + meta.w + pad);
+    const by1 = Math.min(S - 2, meta.y + meta.h + pad);
+    const bw = bx1 - bx0 + 1;
+    const bh = by1 - by0 + 1;
+    const distGrid = new Float32Array(bw * bh);
+    const innerShadowSpan = id === "main" ? 13.5 : 10.5;
+
+    for (let ly = 0; ly < bh; ly += 1) {
+      const gy = by0 + ly;
+      const gRow = gy * S;
+      const lRow = ly * bw;
+      for (let lx = 0; lx < bw; lx += 1) {
+        const gIdx = gRow + bx0 + lx;
+        const inside = beanIdMap[gIdx] === code && beanAlphaMap[gIdx] >= 120;
+        distGrid[lRow + lx] = inside ? 99 : 0;
+      }
+    }
+    // Pass 1: top-left → bottom-right
+    for (let ly = 1; ly < bh; ly += 1) {
+      const r = ly * bw;
+      const rp = r - bw;
+      for (let lx = 1; lx < bw - 1; lx += 1) {
+        let d = distGrid[r + lx];
+        if (d === 0) continue;
+        const dL = distGrid[r + lx - 1] + 1;
+        const dU = distGrid[rp + lx] + 1;
+        const dUL = distGrid[rp + lx - 1] + 1.414;
+        const dUR = distGrid[rp + lx + 1] + 1.414;
+        if (dL < d) d = dL;
+        if (dU < d) d = dU;
+        if (dUL < d) d = dUL;
+        if (dUR < d) d = dUR;
+        distGrid[r + lx] = d;
+      }
+    }
+    // Pass 2: bottom-right → top-left
+    for (let ly = bh - 2; ly >= 0; ly -= 1) {
+      const r = ly * bw;
+      const rn = r + bw;
+      for (let lx = bw - 2; lx >= 1; lx -= 1) {
+        let d = distGrid[r + lx];
+        if (d === 0) continue;
+        const dR = distGrid[r + lx + 1] + 1;
+        const dD = distGrid[rn + lx] + 1;
+        const dDR = distGrid[rn + lx + 1] + 1.414;
+        const dDL = distGrid[rn + lx - 1] + 1.414;
+        if (dR < d) d = dR;
+        if (dD < d) d = dD;
+        if (dDR < d) d = dDR;
+        if (dDL < d) d = dDL;
+        distGrid[r + lx] = d;
+      }
+    }
+    for (let ly = 0; ly < bh; ly += 1) {
+      const gy = by0 + ly;
+      const gRow = gy * S;
+      const lRow = ly * bw;
+      for (let lx = 0; lx < bw; lx += 1) {
+        const gIdx = gRow + bx0 + lx;
+        if (beanIdMap[gIdx] !== code || beanAlphaMap[gIdx] < 8) continue;
+        const d = distGrid[lRow + lx];
+        const t = clamp(1 - d / innerShadowSpan, 0, 1);
+        const val = Math.round(t * t * (3 - 2 * t) * 255);
+        if (val > beanEdgeDepthMap[gIdx]) beanEdgeDepthMap[gIdx] = val;
+      }
+    }
   });
 
-  return { beanIdMap, beanAlphaMap, beanRimAoMap, rimOwner };
+  return { beanIdMap, beanAlphaMap, beanRimAoMap, rimOwner, beanEdgeDepthMap };
 }
 
 async function decodeVariantBundle({ furUri, overhangMeta, beansMeta, webbingMeta = null, isSpready = false }, S) {
@@ -10386,6 +10564,7 @@ function renderPawVariantCanvas(variantKey, appearance = {}, paintDoc = null) {
     beanAlphaMap,
     beanRimAoMap,
     rimOwner,
+    beanEdgeDepthMap,
   } = variant;
 
   const canvas = document.createElement("canvas");
@@ -10653,13 +10832,14 @@ function renderPawVariantCanvas(variantKey, appearance = {}, paintDoc = null) {
     }
   }
 
-  // 把預乘緩衝與每像素肉球／毛縫 AO 索引表掛在離屏畫布上，零拷貝供 3D 法線凹陷打光讀取！
+  // 把預乘緩衝與每像素肉球／毛縫 AO／內緣毛影索引表掛在離屏畫布上，零拷貝供 3D 沉毛堆重打光讀取！
   canvas._pawPremul = premul;
   canvas._pawSize = S;
   canvas._pawBeanId = beanIdMap;
   canvas._pawBeanAlpha = beanAlphaMap;
   canvas._pawBeanRimAo = beanRimAoMap;
   canvas._pawRimOwner = rimOwner;
+  canvas._pawBeanEdgeDepth = beanEdgeDepthMap;
 
   if (recolorCache.size >= MAX_CACHE) {
     const oldestKey = recolorCache.keys().next().value;
@@ -10692,18 +10872,22 @@ __exp["clearPawRecolorCache"] = clearPawRecolorCache;
 
 },
 "src/core/pawPad.js": function (__exp, __req) {
-// 管什麼：照片級去背雙圖透明貓肉掌軟 Q 互動引擎（24×24 單顆肉球肌肉隔離高阻尼物理 ζ≈0.735、按壓時間→真實類比下壓深度與等比例回彈／微血管回血、逐像素 3D 表面法線凹陷重打光、雙圖對位光學變形 Spready Toes 與對位小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
-// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v15.mjs。
-// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；四段類比力度 0–130ms（輕點）/130–480ms（中壓）/480–1130ms（深壓泛白）/1.13s 微顫與 >1.35s 張指亮爪。
+// 管什麼：照片級去背雙圖透明貓肉掌軟 Q 互動引擎（24×24 單顆肉球肌肉隔離＋單顆專屬 Q 彈回彈 ζ≈0.43、溫柔 3D 沉毛堆壓深與高毛緣環狀立體毛影重打光、長按中間大掌墊自然開花反射 Rest ⇄ Spready Toes 與對位小指甲、無邊框透明浮現舞台與真實肉掌貼玻璃擊掌）。
+// 誰呼叫：companionRuntime.js、tests/core.test.mjs 與 tools/capture_qa_v151.mjs。
+// 關鍵數值：PAW_STAGE_W = 320, PAW_STAGE_H = 330；溫柔軟底深度 0–130ms（輕點 -3%）→ 0.55–0.65s 軟底飽和（-7%、blanch<=0.16）；長按大掌墊 >0.22s 自然開花、放開順勢合掌；1.13s 微顫與 >1.35s 微探可愛小指甲。
 
 const { resolveCoat } = __req("src/core/coats.js");
 const { PAW_ASSET_SIZE, PAW_BEAN_LAYERS, PAW_BOUNDS, PAW_SPREADY_ASSETS } = __req("src/core/pawAssets.js");
 const { createPawAudioEngine } = __req("src/core/pawAudio.js");
-const { applyMeshKneadImpulse, applyMeshReleaseImpulse, applyMeshSquishImpulse, computeAnalogForce, computeBeanIsolationMetrics, computeMeshMetrics, createPawMeshState, drawRealisticClaws, drawTactileShadingOverlay, drawWarpedPawMesh, getInterpolatedBeanGeometry, sampleWarpedPoint, stepPawMesh } = __req("src/core/pawMeshWarp.js");
+const { applyMeshKneadImpulse, applyMeshReleaseImpulse, applyMeshSquishImpulse, computeAnalogForce, computeBeanIsolationMetrics, computeMeshMetrics, createPawMeshState, drawRealisticClaws, drawTactileShadingOverlay, drawWarpedPawMesh, getInterpolatedBeanGeometry, measureBeanRadialScale, sampleWarpedPoint, stepPawMesh } = __req("src/core/pawMeshWarp.js");
 const { arePawAssetsReady, ensurePawAssetsLoaded, getBeanFeedbackStyle, getRecoloredPawCanvas, getRecoloredSpreadyPawCanvas, resolvePawColorSpec, sampleCustomPaintColors } = __req("src/core/pawRecolor.js");
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0 || 1e-6), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const TAU = Math.PI * 2;
 
 const PAW_STAGE_W = 320;
@@ -10712,6 +10896,7 @@ const PAW_DRAW_X = 4;
 const PAW_DRAW_Y = 14;
 const PAW_DRAW_W = 312;
 const PAW_DRAW_H = 312;
+const PALM_BLOOM_DELAY_SEC = 0.22;
 const CLAW_WARN_SEC = 1.13;
 const CLAW_OUT_SEC = 1.35;
 const SPREADY_DEG = 17;
@@ -10883,14 +11068,10 @@ function createPawPhysicsState() {
       velX: 0,
       velY: 0,
     },
-    strokeTracker: {
-      toes: new Set(),
-      windowTimer: 0,
-    },
     pressHoldSec: 0,
     currentForce: 0,
     lastPeakForce: 0,
-    palmPullBloomed: false,
+    palmBloomFired: false,
     bloomTimer: 0,
     bloomAmount: 0,
     bloomVel: 0,
@@ -10946,30 +11127,8 @@ function isPointOnPawSilhouette(x, y, bloomAmount = 0) {
   return p.y >= 244 && p.y <= 496 && Math.abs(p.x - 256) <= wristHalfW;
 }
 
-function registerToeStroke(state, toeId, isPressing = false) {
-  if (!toeId || !toeId.startsWith("toe")) return false;
-  state.strokeTracker.windowTimer = 1.65;
-  state.strokeTracker.toes.add(toeId);
-  // 輕壓滑過 2 顆趾豆（或懸停輕掃 3 顆趾豆）即可順手觸發真實張開手指！
-  const threshold = isPressing ? 2 : 3;
-  if (state.strokeTracker.toes.size >= threshold) {
-    state.strokeTracker.toes.clear();
-    state.bloomTimer = Math.max(state.bloomTimer, 2.15);
-    state.ripples.push({
-      x: state.palm.cx,
-      y: state.palm.cy - 20,
-      r: 22,
-      maxR: 146,
-      life: 0.92,
-      maxLife: 0.92,
-      kind: "bloom",
-    });
-    return true;
-  }
-  return false;
-}
-
-function triggerSpreadyToes(state, duration = 2.15) {
+// 右側開花圓鈕手動觸發（優雅張開約 2 秒後順勢合回閉掌）
+function triggerSpreadyToes(state, duration = 2.0) {
   state.bloomTimer = Math.max(state.bloomTimer, duration);
   state.ripples.push({
     x: state.palm.cx,
@@ -10982,14 +11141,14 @@ function triggerSpreadyToes(state, duration = 2.15) {
   });
 }
 
-// 鬆手平穩記憶回彈（徹底移除 v1.4.0 瘋狂果凍反踢！）
+// 單顆肉球專屬 Q 彈飽滿回彈（搭配 ζ ≈ 0.43 讓放開該顆肉球輕快飽滿浮回！）
 function applyReleaseSoftRebound(pad) {
   for (const pt of pad.points) {
-    pt.vx *= 0.30;
-    pt.vy *= 0.30;
+    pt.vx = pt.vx * 0.42 - pt.dx * 8.5;
+    pt.vy = pt.vy * 0.42 - pt.dy * 8.5;
   }
-  pad.ovx *= 0.35;
-  pad.ovy *= 0.35;
+  pad.ovx *= 0.48;
+  pad.ovy *= 0.48;
 }
 
 function pointerDownPaw(state, x, y) {
@@ -11012,7 +11171,7 @@ function pointerDownPaw(state, x, y) {
   state.holdPadId = p.activePadId;
   state.pressHoldSec = 0;
   state.currentForce = hit ? computeAnalogForce(0) : 0;
-  state.palmPullBloomed = false;
+  state.palmBloomFired = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   state.clawActive = false;
@@ -11027,33 +11186,26 @@ function pointerDownPaw(state, x, y) {
     hit.targetPressure = initForce;
     hit.peakForce = initForce;
 
-    // 輕觸瞬間僅給微弱軟肉初接觸感，真正壓深隨按住時間漸進下沉！
+    // 輕觸瞬間溫柔微沉初接觸感（無放大感外爆）
     for (const pt of hit.points) {
-      const dist = Math.hypot(pt.rx - hit.pressLocalX, pt.ry - hit.pressLocalY);
-      const nearContact = Math.exp(-Math.pow(dist / (Math.min(hit.rx, hit.ry) * 0.62), 2));
-      const indent = nearContact * 6;
-      const sideBulge = (1 - nearContact * 0.55) * 9;
-      pt.vx += pt.nx * (sideBulge - indent);
-      pt.vy += pt.ny * (sideBulge - indent);
+      pt.vx -= pt.nx * 5.5;
+      pt.vy -= pt.ny * 5.5;
     }
 
-    // 同步注入嚴格隔離於該顆肉球肌肉的微初觸衝量（0 全掌果凍擴散！）
+    // 同步注入嚴格隔離於該顆肉球肌肉的 3D 初沉微衝量（0 全掌串擾！）
     const curGeom = getInterpolatedBeanGeometry(hit.assetId, state.effectiveBloom || 0);
     const restMeta = PAW_BEAN_LAYERS[hit.assetId] || PAW_BEAN_LAYERS.main;
-    const restPtX = restMeta.cx + clamp(pt512.x - curGeom.cx, -curGeom.rx * 0.85, curGeom.rx * 0.85);
-    const restPtY = restMeta.cy + clamp(pt512.y - curGeom.cy, -curGeom.ry * 0.85, curGeom.ry * 0.85);
+    const restPtX = restMeta.cx + clamp(pt512.x - curGeom.cx, -curGeom.rx * 0.72, curGeom.rx * 0.72);
+    const restPtY = restMeta.cy + clamp(pt512.y - curGeom.cy, -curGeom.ry * 0.72, curGeom.ry * 0.72);
     state.mesh.pressX = restPtX;
     state.mesh.pressY = restPtY;
     applyMeshSquishImpulse(state.mesh, restPtX, restPtY, hit.id, 0.28);
 
     state.ripples.push({ x, y, r: 5, maxR: 28, life: 0.34, maxLife: 0.34, kind: "touch" });
-    if (hit.kind === "toe" && registerToeStroke(state, hit.id, true)) {
-      events.push("bloom");
-    }
     events.push("squish");
   } else if (isPointOnPawSilhouette(x, y, state.effectiveBloom || 0)) {
     // 輕按毛皮區僅極小局部柔感，絕不震動肉球與手腕
-    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 28, 0.22);
+    applyMeshSquishImpulse(state.mesh, pt512.x, pt512.y, 28, 0.20);
   }
   return events;
 }
@@ -11073,15 +11225,9 @@ function pointerMovePaw(state, x, y, dtHint = 0.016) {
 
   const events = [];
   const hit = findHitPad(state, x, y, 8);
-  const prevHover = p.hoverPadId;
   p.hoverPadId = hit ? hit.id : null;
 
-  if (hit && hit.kind === "toe" && hit.id !== prevHover) {
-    if (registerToeStroke(state, hit.id, p.down)) {
-      events.push("bloom");
-    }
-  }
-
+  // v1.5.1：徹底拔除滑過 2/3 顆趾豆與掌心下拉 16px 誤觸開花！僅保留長按中間大掌墊自然開花與右側圓鈕手動點看。
   if (p.down) {
     const moveDist = Math.hypot(dx, dy);
     if (hit && hit.id !== p.activePadId && moveDist > 1.5) {
@@ -11094,6 +11240,7 @@ function pointerMovePaw(state, x, y, dtHint = 0.016) {
       p.lastPadId = hit.id;
       state.holdPadId = hit.id;
       state.pressHoldSec = 0;
+      state.palmBloomFired = false;
       state.holdDuration = 0;
       state.clawWarn = false;
       if (state.clawActive) {
@@ -11101,14 +11248,6 @@ function pointerMovePaw(state, x, y, dtHint = 0.016) {
         events.push("claw_in");
       }
       events.push("squish");
-    }
-
-    // 順手開花手勢 2：按住大掌墊輕輕往下微拉（dy >= 16px）就像幫貓咪撐開掌心，立刻開出真實張指開花！
-    if (p.activePadId === "palm" && !state.palmPullBloomed && y - p.downY >= 16) {
-      state.palmPullBloomed = true;
-      state.holdDuration = 0;
-      triggerSpreadyToes(state, 2.25);
-      events.push("bloom");
     }
 
     const pt512 = stageToPhoto(x, y);
@@ -11120,12 +11259,12 @@ function pointerMovePaw(state, x, y, dtHint = 0.016) {
     const activePad = state.pads.find((pd) => pd.id === p.activePadId);
     if (activePad) {
       const loc = worldToPadLocal(activePad, x, y);
-      activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.9, activePad.rx * 0.9);
-      activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.9, activePad.ry * 0.9);
+      activePad.pressLocalX = clamp(loc.x, -activePad.rx * 0.85, activePad.rx * 0.85);
+      activePad.pressLocalY = clamp(loc.y, -activePad.ry * 0.85, activePad.ry * 0.85);
 
-      const shearLim = activePad.kind === "palm" ? 6.5 : 4.8;
-      activePad.ovx += clamp(dx * 8.5, -110, 110);
-      activePad.ovy += clamp(dy * 8.5, -110, 110);
+      const shearLim = activePad.kind === "palm" ? 6.0 : 4.4;
+      activePad.ovx += clamp(dx * 7.8, -100, 100);
+      activePad.ovy += clamp(dy * 7.8, -100, 100);
       activePad.ox = clamp(activePad.ox, -shearLim, shearLim);
       activePad.oy = clamp(activePad.oy, -shearLim, shearLim);
 
@@ -11155,7 +11294,7 @@ function pointerUpPaw(state) {
   state.holdPadId = null;
   state.pressHoldSec = 0;
   state.currentForce = 0;
-  state.palmPullBloomed = false;
+  state.palmBloomFired = false;
   state.holdDuration = 0;
   state.clawWarn = false;
   if (state.clawActive) {
@@ -11172,24 +11311,11 @@ function pointerLeavePaw(state) {
   return events;
 }
 
-// 步進全部肉球控制點與 24×24 單顆肌肉隔離網格物理（按壓時間→類比深度＋等比例記憶回彈）
+// 步進全部肉球控制點與 24×24 單顆肌肉隔離網格物理（溫柔 3D 沉毛堆＋單顆 Q 彈回彈 ζ≈0.43＋長按大掌墊自然開花反射）
 function stepPawPhysics(state, rawDt) {
   const dt = clamp(rawDt, 0.001, 0.033);
   state.time += dt;
   const events = [];
-
-  if (state.strokeTracker.windowTimer > 0) {
-    state.strokeTracker.windowTimer = Math.max(0, state.strokeTracker.windowTimer - dt);
-    if (state.strokeTracker.windowTimer === 0) state.strokeTracker.toes.clear();
-  }
-
-  if (state.bloomTimer > 0) {
-    state.bloomTimer = Math.max(0, state.bloomTimer - dt);
-  }
-  const targetBloom = state.bloomTimer > 0 ? 1 : 0;
-  // 平滑高阻尼開花節奏（張開有肌腱拉扯張力、收合溫和回原位不抖動）
-  state.bloomVel += ((targetBloom - state.bloomAmount) * 115 - state.bloomVel * 17.5) * dt;
-  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.06);
 
   if (state.pointer.down && state.holdPadId) {
     state.pressHoldSec += dt;
@@ -11211,6 +11337,37 @@ function stepPawPhysics(state, rawDt) {
     state.clawWarn = false;
     state.clawActive = false;
   }
+
+  // 長按中間大掌墊（> 0.22s）自然開花反射：隨按壓溫柔撐開四趾、放開順勢優雅合回閉掌！
+  // 單點／長按 4 顆小趾豆（toe0..toe3）絕不誤觸張開（僅 >1.35s 亮小指甲時柔和微帶半開）。
+  const isHoldingPalm = Boolean(state.pointer.down && state.pointer.activePadId === "palm");
+  let palmHoldBloomTarget = 0;
+  if (isHoldingPalm && state.pressHoldSec > PALM_BLOOM_DELAY_SEC) {
+    palmHoldBloomTarget = smoothstep(PALM_BLOOM_DELAY_SEC, PALM_BLOOM_DELAY_SEC + 0.22, state.pressHoldSec);
+    if (!state.palmBloomFired) {
+      state.palmBloomFired = true;
+      state.ripples.push({
+        x: state.palm.cx,
+        y: state.palm.cy - 20,
+        r: 22,
+        maxR: 146,
+        life: 0.92,
+        maxLife: 0.92,
+        kind: "bloom",
+      });
+      events.push("bloom");
+    }
+  } else if (!isHoldingPalm) {
+    state.palmBloomFired = false;
+  }
+
+  if (state.bloomTimer > 0) {
+    state.bloomTimer = Math.max(0, state.bloomTimer - dt);
+  }
+  const targetBloom = Math.max(state.bloomTimer > 0 ? 1 : 0, palmHoldBloomTarget);
+  // 平滑自然開花與放開合掌節奏（按住大掌墊張開有真實肌腱張力、放開順勢合回不抖動）
+  state.bloomVel += ((targetBloom - state.bloomAmount) * 190 - state.bloomVel * 22.0) * dt;
+  state.bloomAmount = clamp(state.bloomAmount + state.bloomVel * dt, 0, 1.04);
 
   const targetClaw = state.clawActive ? 1 : 0;
   state.clawVel += ((targetClaw - state.clawExtend) * 280 - state.clawVel * 24) * dt;
@@ -11265,11 +11422,11 @@ function stepPawPhysics(state, rawDt) {
     pad.hover = lerp(pad.hover, isHover ? 1 : 0, clamp(dt * 12, 0, 1));
 
     if (isPressed) {
-      pad.pressure = lerp(pad.pressure, analogTarget, clamp(dt * 26, 0, 1));
+      pad.pressure = lerp(pad.pressure, analogTarget, clamp(dt * 22, 0, 1));
       pad.peakForce = Math.max(pad.peakForce, pad.pressure, analogTarget);
     } else {
-      const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
-      const decayRate = lerp(22.5, 7.6, depthFrac);
+      const depthFrac = clamp((pad.peakForce - 0.22) / 0.62, 0, 1);
+      const decayRate = lerp(24.0, 13.5, depthFrac);
       pad.pressure *= Math.exp(-dt * decayRate);
       if (pad.pressure < 0.003) {
         pad.pressure = 0;
@@ -11277,25 +11434,28 @@ function stepPawPhysics(state, rawDt) {
       }
     }
 
-    const depthFrac = clamp((pad.peakForce - 0.22) / 0.78, 0, 1);
-    const springK = isPressed ? 260 : lerp(455, 178, depthFrac);
-    const dampingC = 2 * 0.735 * Math.sqrt(springK);
+    const depthFrac = clamp((pad.peakForce - 0.22) / 0.62, 0, 1);
+    const springK = isPressed ? 640 : lerp(980, 640, depthFrac);
+    const springZeta = isPressed ? 0.72 : 0.43;
+    const dampingC = 2 * springZeta * Math.sqrt(springK);
     const neighborK = 24;
 
-    const heldDragX = isPressed ? clamp((state.pointer.x - state.pointer.downX) * 0.24, -4.8, 4.8) : 0;
-    const heldDragY = isPressed ? clamp((state.pointer.y - state.pointer.downY) * 0.24, -4.8, 4.8) : 0;
-    const targetOx = pad.coupledPushX + heldDragX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.025, -1.1, 1.1) : 0);
-    const targetOy = pad.coupledPushY + heldDragY + (isHover && !isPressed ? -0.8 : 0);
+    const heldDragX = isPressed ? clamp((state.pointer.x - state.pointer.downX) * 0.22, -4.4, 4.4) : 0;
+    const heldDragY = isPressed ? clamp((state.pointer.y - state.pointer.downY) * 0.22, -4.4, 4.4) : 0;
+    const targetOx = pad.coupledPushX + heldDragX + (isHover && !isPressed ? clamp((state.pointer.x - pad.cx) * 0.022, -1.0, 1.0) : 0);
+    const targetOy = pad.coupledPushY + heldDragY + (isHover && !isPressed ? -0.65 : 0);
     pad.ovx += ((targetOx - pad.ox) * springK - pad.ovx * dampingC) * dt;
     pad.ovy += ((targetOy - pad.oy) * springK - pad.ovy * dampingC) * dt;
-    pad.ox = clamp(pad.ox + pad.ovx * dt, -8.5, 8.5);
-    pad.oy = clamp(pad.oy + pad.ovy * dt, -8.5, 8.5);
+    pad.ox = clamp(pad.ox + pad.ovx * dt, -8.0, 8.0);
+    pad.oy = clamp(pad.oy + pad.ovy * dt, -8.0, 8.0);
 
     const pts = pad.points;
     const n = pts.length;
     const minR = Math.min(pad.rx, pad.ry);
-    const hoverLift = pad.hover * (1 - pad.pressure) * 0.75;
-    const volumeExpansion = pad.pressure * (pad.kind === "palm" ? 3.8 : 2.5) + pad.coupledBulge * minR * 0.35;
+    const hoverLift = pad.hover * (1 - pad.pressure) * 0.65;
+    // 同步 3D 透視沉縮模型（-3% → -7% 溫柔內縮下沉、放開目標立即歸零讓 ζ=0.43 飽滿浮回！）
+    const activePress = isPressed ? pad.pressure : 0;
+    const sinkFrac = activePress <= 0.28 ? 0.030 * (activePress / 0.28) : 0.030 + 0.040 * clamp((activePress - 0.28) / 0.56, 0, 1);
 
     for (let i = 0; i < n; i += 1) {
       const pt = pts[i];
@@ -11304,18 +11464,14 @@ function stepPawPhysics(state, rawDt) {
       let targetDx = pt.nx * hoverLift;
       let targetDy = pt.ny * hoverLift;
 
-      if (pad.pressure > 0.01) {
-        const distToPress = Math.hypot(pt.rx - pad.pressLocalX, pt.ry - pad.pressLocalY);
-        const rimFocus = Math.exp(-Math.pow(distToPress / (minR * 0.65), 2));
-        const pressRadiusNorm = clamp(Math.hypot(pad.pressLocalX / pad.rx, pad.pressLocalY / pad.ry), 0, 1);
-        const localIndent = rimFocus * (0.28 + 0.72 * pressRadiusNorm) * (pad.kind === "palm" ? 4.4 : 2.8) * pad.pressure;
-        const sideCompensate = (1 + 0.28 * (1 - rimFocus)) * volumeExpansion;
-        const netNormal = sideCompensate - localIndent;
-        targetDx += pt.nx * netNormal;
-        targetDy += pt.ny * netNormal;
+      if (activePress > 0.01) {
+        const inward = -minR * sinkFrac;
+        targetDx += pt.nx * inward;
+        targetDy += pt.ny * inward + (pad.kind === "palm" ? 1.5 : 1.1) * (activePress / 0.84);
       } else if (pad.coupledBulge > 0.005) {
-        targetDx += pt.nx * volumeExpansion;
-        targetDy += pt.ny * volumeExpansion;
+        const soft = pad.coupledBulge * minR * 0.22;
+        targetDx += pt.nx * soft;
+        targetDy += pt.ny * soft;
       }
 
       const nbDx = (prev.dx + next.dx) * 0.5 - pt.dx;
@@ -11950,7 +12106,7 @@ function createPawPadStage({
         if (state.bloomTimer > 0.25) {
           state.bloomTimer = 0;
         } else {
-          triggerSpreadyToes(state, 2.4);
+          triggerSpreadyToes(state, 2.0);
           audio.playBloom();
         }
       });
@@ -12068,6 +12224,7 @@ __exp["PAW_DRAW_X"] = PAW_DRAW_X;
 __exp["PAW_DRAW_Y"] = PAW_DRAW_Y;
 __exp["PAW_DRAW_W"] = PAW_DRAW_W;
 __exp["PAW_DRAW_H"] = PAW_DRAW_H;
+__exp["PALM_BLOOM_DELAY_SEC"] = PALM_BLOOM_DELAY_SEC;
 __exp["CLAW_WARN_SEC"] = CLAW_WARN_SEC;
 __exp["CLAW_OUT_SEC"] = CLAW_OUT_SEC;
 __exp["SPREADY_DEG"] = SPREADY_DEG;
@@ -12078,6 +12235,7 @@ __exp["computeMeshMetrics"] = computeMeshMetrics;
 __exp["ensurePawAssetsLoaded"] = ensurePawAssetsLoaded;
 __exp["getRecoloredPawCanvas"] = getRecoloredPawCanvas;
 __exp["getRecoloredSpreadyPawCanvas"] = getRecoloredSpreadyPawCanvas;
+__exp["measureBeanRadialScale"] = measureBeanRadialScale;
 __exp["resolvePawColorSpec"] = resolvePawColorSpec;
 __exp["stageToPhoto"] = stageToPhoto;
 __exp["photoToStage"] = photoToStage;
