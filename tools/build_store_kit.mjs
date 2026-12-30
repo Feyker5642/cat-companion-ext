@@ -1,6 +1,6 @@
-// 管什麼：Edge Add-ons 與 Chrome Web Store 上架素材一鍵產出腳本（從 qa_proof_v12/ 與 qa_proof_v11/ 及向量圖示引擎精準合成全部 7 張標準像素 PNG）。
+// 管什麼：Edge Add-ons 與 Chrome Web Store 上架素材一鍵產出腳本（從 qa_proof_v13/、qa_proof_v12/ 與 qa_proof_v11/ 及向量圖示引擎精準合成全部 7 張標準像素 PNG 並同步新版 ZIP）。
 // 誰呼叫：`node tools/build_store_kit.mjs`（需本機 Python 3 + Pillow；不硬編任何使用者本機路徑）。
-// 關鍵數值：4 張 1280×800 截圖、1 張 440×280 宣傳磚、300×300 Edge Logo、128×128 Chrome Icon，全部寫入 store_assets/。
+// 關鍵數值：4 張 1280×800 截圖、1 張 440×280 宣傳磚、300×300 Edge Logo、128×128 Chrome Icon 與 cat-companion-ext-v1.3.0.zip，全部寫入 store_assets/。
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,9 +11,11 @@ import { renderCatIconPng } from "./generate_icons.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
+const QA_V13_DIR = path.join(ROOT, "qa_proof_v13");
 const QA_V12_DIR = path.join(ROOT, "qa_proof_v12");
 const QA_V11_DIR = path.join(ROOT, "qa_proof_v11");
 const DIST_ICONS = path.join(ROOT, "dist", "extension", "icons");
+const DIST_ZIP = path.join(ROOT, "dist", "cat-companion-ext-v1.3.0.zip");
 const OUT_DIR = path.join(ROOT, "store_assets");
 
 const PYTHON_COMPOSITOR = String.raw`
@@ -21,9 +23,10 @@ import os
 import sys
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-qa_v12_dir = sys.argv[1]
-qa_v11_dir = sys.argv[2]
-out_dir = sys.argv[3]
+qa_v13_dir = sys.argv[1]
+qa_v12_dir = sys.argv[2]
+qa_v11_dir = sys.argv[3]
+out_dir = sys.argv[4]
 
 BG_WARM = (244, 240, 232)      # #F4F0E8 專案暖紙底
 INK_1 = (31, 29, 36)           # #1F1D24 主文字色
@@ -128,9 +131,15 @@ top3 = 104 + (674 - th3) // 2
 paste_centered_card(c3, card3_wrap, pad3, left3, top3)
 c3.convert("RGB").save(os.path.join(out_dir, "screenshot_3_fur_and_eyes_1280x800.png"), optimize=True)
 
-# 4. screenshot_4_popup_and_web_1280x800.png（左 Web 右鍵伸爪互動頁 ＋ 右 Popup 工具列快控彈窗，等比居中排版）
-im_web = Image.open(os.path.join(qa_v12_dir, "07b_v12_web_for_store.png")).convert("RGB")
-im_pop = Image.open(os.path.join(qa_v12_dir, "07a_v12_popup_for_store.png")).convert("RGB")
+# 4. screenshot_4_popup_and_web_1280x800.png（左 Web 軟 Q 貓肉掌互動＋活貓同步反應頁 ＋ 右 v1.3.0 Popup 工具列快控彈窗，等比居中排版）
+im_web_path = os.path.join(qa_v13_dir, "07b_v13_web_paw_for_store.png")
+if not os.path.exists(im_web_path):
+    im_web_path = os.path.join(qa_v12_dir, "07b_v12_web_for_store.png")
+im_pop_path = os.path.join(qa_v13_dir, "07a_v13_popup_for_store.png")
+if not os.path.exists(im_pop_path):
+    im_pop_path = os.path.join(qa_v12_dir, "07a_v12_popup_for_store.png")
+im_web = Image.open(im_web_path).convert("RGB")
+im_pop = Image.open(im_pop_path).convert("RGB")
 
 c4 = Image.new("RGBA", (1280, 800), BG_WARM + (255,))
 d4 = ImageDraw.Draw(c4)
@@ -139,8 +148,8 @@ f4_sub = load_font(CJK_REG, 15)
 f4_cap = load_font(CJK_BOLD, 15)
 f4_cap_sub = load_font(CJK_REG, 13)
 
-d4.text((38, 28), "右鍵伸爪互動選單 ＋ 工具列一鍵快控彈窗", fill=INK_1, font=f4_title)
-d4.text((38, 66), "零連網 · 僅 storage 權限 · 預設點貓／Alt+右鍵不搶工作右鍵 · 視訊會議自動隱身（Alt+Shift+C）", fill=INK_2, font=f4_sub)
+d4.text((38, 28), "軟 Q 貓肉掌互動 ＋ 活貓同步反應 ＋ 工具列快控彈窗", fill=INK_1, font=f4_title)
+d4.text((38, 66), "純 Canvas 彈簧變形肉球與貼玻璃擊掌 · 零連網僅 storage 權限 · 預設不搶工作右鍵 · 會議自動隱身", fill=INK_2, font=f4_sub)
 
 # 嚴格等比縮放並確保不超出 800px 高度
 web_w, web_h = 816, 510
@@ -162,11 +171,11 @@ paste_centered_card(c4, pop_wrap, pop_pad, left_pop, top_pop)
 
 # 下方乾淨標註
 cap_y = top_pop + pop_h + 22
-d4.text((left_web + 6, cap_y), "全網頁右鍵伸爪互動選單與免安裝塗裝工坊", fill=INK_1, font=f4_cap)
-d4.text((left_web + 6, cap_y + 24), "右鍵叫活貓跑來伸爪戳選單丟玩具、翻肚撒嬌與換花色", fill=INK_2, font=f4_cap_sub)
+d4.text((left_web + 6, cap_y), "軟 Q 貓肉掌揉捏與活貓即時同步反應", fill=INK_1, font=f4_cap)
+d4.text((left_web + 6, cap_y + 24), "按壓凹陷鼓脹、肉球開花與長按小指甲，旁邊活貓同步瞇眼臉紅", fill=INK_2, font=f4_cap_sub)
 
 d4.text((left_pop + 6, cap_y), "工具列精簡快控彈窗", fill=INK_1, font=f4_cap)
-d4.text((left_pop + 6, cap_y + 24), "一鍵切換右鍵模式、花色眼型與丟玩具", fill=INK_2, font=f4_cap_sub)
+d4.text((left_pop + 6, cap_y + 24), "一鍵捏肉球、擊掌、換花色與丟玩具", fill=INK_2, font=f4_cap_sub)
 
 c4.convert("RGB").save(os.path.join(out_dir, "screenshot_4_popup_and_web_1280x800.png"), optimize=True)
 
@@ -236,12 +245,12 @@ pd.text((tx + 1, 122), "Munchkin Cat Companion", fill=INK_2, font=f_en)
 pd.line((tx, 148, tx + 188, 148), fill=(222, 214, 202), width=1)
 
 # 精簡重點兩行
-pd.text((tx, 162), "短腿曼赤肯 · 8 款真實花色", fill=(58, 54, 66), font=f_desc)
-pd.text((tx, 186), "蓬鬆長毛 · 2D 四視圖塗裝工坊", fill=(58, 54, 66), font=f_desc)
+pd.text((tx, 162), "短腿曼赤肯 · 軟 Q 貓肉掌互動", fill=(58, 54, 66), font=f_desc)
+pd.text((tx, 186), "貼玻璃擊掌 · 2D 四視圖塗裝工坊", fill=(58, 54, 66), font=f_desc)
 
 # 右下極簡版本角標
 f_ver = load_font(LATIN_SEMI, 11)
-pd.text((tx, 224), "Chrome / Edge MV3  ·  v1.2.0", fill=(134, 129, 143), font=f_ver)
+pd.text((tx, 224), "Chrome / Edge MV3  ·  v1.3.0", fill=(134, 129, 143), font=f_ver)
 
 # 外框細緻暖邊收尾
 pd.rectangle((0, 0, 439, 279), outline=(224, 216, 204), width=1)
@@ -263,9 +272,9 @@ function readPngDimensions(filePath) {
 }
 
 function main() {
-  console.log("=== Building Edge Add-ons & Chrome Web Store Asset Kit (v1.2.0) ===");
-  if (!fs.existsSync(QA_V12_DIR)) {
-    throw new Error("缺少 qa_proof_v12/ 視覺截圖目錄，請先執行 node tools/capture_qa_v12.mjs");
+  console.log("=== Building Edge Add-ons & Chrome Web Store Asset Kit (v1.3.0) ===");
+  if (!fs.existsSync(QA_V13_DIR)) {
+    throw new Error("缺少 qa_proof_v13/ 視覺截圖目錄，請先執行 node tools/capture_qa_v13.mjs");
   }
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
@@ -282,7 +291,7 @@ function main() {
   }
 
   // 2. 透過本機 Python Pillow 合成 4 張 1280×800 截圖與 440×280 宣傳磚
-  const py = spawnSync("python", ["-c", PYTHON_COMPOSITOR, QA_V12_DIR, QA_V11_DIR, OUT_DIR], {
+  const py = spawnSync("python", ["-c", PYTHON_COMPOSITOR, QA_V13_DIR, QA_V12_DIR, QA_V11_DIR, OUT_DIR], {
     encoding: "utf8",
     stdio: "pipe",
   });
@@ -292,6 +301,13 @@ function main() {
     throw new Error(`Python Pillow 合成失敗（exit=${py.status}）`);
   }
   if (py.stdout.trim()) console.log(py.stdout.trim());
+
+  // 同步複製新版商店上架包至 store_assets/cat-companion-ext-v1.3.0.zip
+  if (fs.existsSync(DIST_ZIP)) {
+    const storeZip = path.join(OUT_DIR, path.basename(DIST_ZIP));
+    fs.copyFileSync(DIST_ZIP, storeZip);
+    console.log(`  OK  store_assets/${path.basename(DIST_ZIP)} (${(fs.statSync(storeZip).size / 1024).toFixed(1)} KB)`);
+  }
 
   // 3. 嚴格校驗全部 7 張商店 PNG 精準尺寸
   const expected = [

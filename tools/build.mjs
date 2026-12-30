@@ -1,6 +1,6 @@
 // 管什麼：零外部依賴一鍵建置與打包腳本（ESM→自包含 IIFE 打包、4 尺寸 PNG 圖示生成、產出 dist/extension、dist/web 與標準 ZIP 商店包）。
 // 誰呼叫：`npm run build` 或 `node tools/build.mjs`。
-// 關鍵數值：ZIP 檔名為 dist/cat-companion-ext-v1.2.0.zip（根目錄即 manifest.json），每支打包 JS 均經 vm.Script 語法實檢。
+// 關鍵數值：ZIP 檔名為 dist/cat-companion-ext-v1.3.0.zip（根目錄即 manifest.json），每支打包 JS 均經 vm.Script 語法實檢。
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -15,7 +15,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const DIST_EXT = path.join(ROOT, "dist", "extension");
 const DIST_WEB = path.join(ROOT, "dist", "web");
-const ZIP_OUT = path.join(ROOT, "dist", "cat-companion-ext-v1.2.0.zip");
+const ZIP_OUT = path.join(ROOT, "dist", "cat-companion-ext-v1.3.0.zip");
 
 function toPosixRel(absPath) {
   return path.relative(ROOT, absPath).split(path.sep).join("/");

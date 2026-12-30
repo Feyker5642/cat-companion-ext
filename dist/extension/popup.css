@@ -317,7 +317,14 @@ summary:focus-visible {
   border: 1px solid rgba(31, 29, 36, 0.18);
 }
 
-/* 玩具互動列 */
+/* 互動列（上：捏肉球／擊掌，下：紙箱／蝴蝶／毛線球） */
+.pop-tactile-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
 .pop-toy-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -329,7 +336,7 @@ summary:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
+  height: 34px;
   border-radius: 9px;
   border: 1px solid var(--pop-line);
   background: var(--pop-surface);
@@ -339,6 +346,16 @@ summary:focus-visible {
   line-height: 1.25;
   cursor: pointer;
   transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.pop-tactile-btn {
+  background: #FFF9F8;
+  border-color: rgba(224, 92, 128, 0.22);
+}
+
+.pop-tactile-btn:hover {
+  background: #FFF0F3;
+  border-color: rgba(224, 92, 128, 0.38);
 }
 
 .pop-toy-btn:hover {

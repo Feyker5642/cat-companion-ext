@@ -23,6 +23,7 @@ import {
   drawYarn,
   isCatInsideBoxLayer,
 } from "./renderer.js";
+import { createPawPadStage, drawGlassHighFive } from "./pawPad.js";
 
 export const OVERLAY_Z_INDEX = 2147483640;
 export const SCALE_MIN = 0.65;
@@ -94,6 +95,8 @@ export function shouldTriggerContextMenu({
 // Shadow DOM 內建極簡線條圖示（零外部依賴、100% 離線）
 const MENU_ICON_PATHS = {
   copy: "M8 5h8v10H8zM5 8v10h8",
+  paw: "M6.8 13.4c0-2 1.4-3.3 3.2-3.3s3.2 1.3 3.2 3.3c0 1.4-1.1 2.2-2.2 2c-.6-.1-1.4-.1-2 0c-1.1.2-2.2-.6-2.2-2zM5.6 9.5a1.1 1.1 0 1 0 0-.1M8.4 7.3a1.1 1.1 0 1 0 0-.1M11.6 7.3a1.1 1.1 0 1 0 0-.1M14.4 9.5a1.1 1.1 0 1 0 0-.1",
+  highfive: "M6.5 14.5v-5a1.1 1.1 0 0 1 2.2 0v2M8.7 11.5V6.2a1.1 1.1 0 0 1 2.2 0v5.3M10.9 11.5V7a1.1 1.1 0 0 1 2.2 0v4.8M13.1 11.8V9.2a1.1 1.1 0 0 1 2.2 0v4.2c0 2.3-1.8 3.8-4.4 3.8c-2.5 0-4.4-1.3-4.4-2.7M3.8 5.2l1.6 1.2M16.2 5.2l-1.6 1.2",
   yarn: "M10 3a7 7 0 1 0 0 14a7 7 0 1 0 0-14M5.5 7.5c3 1.5 6 1.5 9 0M5.8 12.2c2.8-1.4 5.6-1.4 8.4 0",
   butterfly: "M10 7v6M10 9C7.5 5 3 5.5 4.2 9.5C5.2 12.2 8 11.8 10 10.6M10 9c2.5-4 7-3.5 5.8.5c-1 2.7-3.8 2.3-5.8 1.1",
   box: "M3.5 7.5L10 4.5l6.5 3v7L10 17.5l-6.5-3zM3.5 7.5L10 10.5l6.5-3M10 10.5v7",
@@ -118,8 +121,8 @@ const MENU_SHADOW_CSS = `
   }
   .cat-ctx {
     position: fixed;
-    width: 236px;
-    padding: 6px;
+    width: 210px;
+    padding: 5px;
     border-radius: 12px;
     border: 1px solid rgba(31, 29, 36, 0.14);
     background: rgba(250, 247, 242, 0.96);
@@ -127,7 +130,7 @@ const MENU_SHADOW_CSS = `
     backdrop-filter: blur(14px);
     box-shadow: 0 14px 34px rgba(31, 29, 36, 0.18), 0 2px 6px rgba(31, 29, 36, 0.08);
     display: grid;
-    gap: 2px;
+    gap: 1px;
     pointer-events: auto;
     color: #1F1D24;
     user-select: none;
@@ -139,11 +142,11 @@ const MENU_SHADOW_CSS = `
   }
   .cat-ctx-head {
     margin: 0 0 2px;
-    padding: 5px 8px 6px;
-    font-size: 11px;
+    padding: 4px 8px 4px;
+    font-size: 10.5px;
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: #6B6575;
+    color: #86818F;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -157,11 +160,11 @@ const MENU_SHADOW_CSS = `
     grid-template-columns: 18px 1fr auto;
     align-items: center;
     gap: 8px;
-    padding: 7px 8px;
+    padding: 6.5px 8px;
     border-radius: 8px;
     font-size: 12.5px;
     font-weight: 600;
-    line-height: 1.3;
+    line-height: 1.28;
     color: #1F1D24;
     cursor: pointer;
     transition: background-color 110ms ease, color 110ms ease;
@@ -270,11 +273,80 @@ export function createCompanionOverlay(options = {}) {
   let menuEl = null;
   let menuOpen = false;
   let menuState = null;
+  let pawStage = null;
+  let glassHighFive = null;
   let cat = null;
   let rafId = 0;
   let lastNow = 0;
   let lastCatClickAt = 0;
   let yarnCleanupTimer = null;
+
+  const ensurePawStage = () => {
+    if (pawStage) return pawStage;
+    pawStage = createPawPadStage({
+      zIndex: OVERLAY_Z_INDEX - 1,
+      getAppearance: () => appearance,
+      getPaintDoc: () => paintDoc,
+      onSync: (syncState) => {
+        if (cat) triggerAction(cat, "pawSyncUpdate", syncState);
+      },
+      onClose: () => {
+        if (cat) triggerAction(cat, "pawSyncEnd");
+      },
+    });
+    return pawStage;
+  };
+
+  const openPawPad = (anchorX = null, anchorY = null) => {
+    if (!cat || !shouldRender() || typeof window === "undefined") return false;
+    closeMenu(false);
+    glassHighFive = null;
+    const stage = ensurePawStage();
+    const r = stage.openAt(anchorX, anchorY);
+    if (!r) return false;
+    // 計算零遮擋活貓站位：優先站於毛玻璃肉掌舞台左側面向舞台；左側空間不足改站右側
+    const padGap = Math.round(74 * appearance.scale);
+    const canLeft = r.left >= padGap + 56;
+    const standX = canLeft
+      ? r.left - padGap
+      : Math.min(window.innerWidth - 62, r.left + r.width + padGap);
+    const standY = Math.min(window.innerHeight - 24, Math.max(118, r.top + r.height - 26));
+    cat.pointer.active = false;
+    triggerAction(cat, "pawSyncStart", {
+      standX,
+      standY,
+      stageX: r.left + r.width * 0.5,
+      stageY: r.top + r.height * 0.5,
+    });
+    return true;
+  };
+
+  const closePawPad = (notifyCat = true) => {
+    if (pawStage && pawStage.isOpen()) {
+      pawStage.close(notifyCat);
+    }
+  };
+
+  const triggerHighFive = (targetX = null, targetY = null) => {
+    if (!cat || !shouldRender() || typeof window === "undefined") return false;
+    closeMenu(false);
+    closePawPad(false);
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const hx = Math.round(Math.max(116, Math.min(vw - 116, targetX ?? cat.x)));
+    const hy = Math.round(Math.max(116, Math.min(vh - 126, targetY ?? (cat.y - 92 * appearance.scale))));
+    glassHighFive = {
+      x: hx,
+      y: hy,
+      t: 0,
+      totalDur: 1.92,
+      tilt: hx > vw * 0.5 ? -0.09 : 0.09,
+      scale: Math.max(0.84, Math.min(1.16, 0.86 + appearance.scale * 0.16)),
+    };
+    triggerAction(cat, "highFive");
+    if (pawStage) pawStage.playHighFiveSound();
+    return true;
+  };
 
   const applyCanvasStyle = (el) => {
     el.style.position = "fixed";
@@ -299,6 +371,7 @@ export function createCompanionOverlay(options = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     resizeStage(cat, w, h);
     if (menuOpen) closeMenu(true);
+    if (pawStage?.isOpen()) closePawPad(true);
   };
 
   const shouldRender = () => mounted && enabled && !isAutoHiddenNow() && (typeof document === "undefined" || !document.hidden);
@@ -318,17 +391,19 @@ export function createCompanionOverlay(options = {}) {
 
     const clipMeta = CLIP_MAP[cat.clip] || CLIP_MAP.idle;
     const u = (cat.clipTime / clipMeta.duration) % 1;
+    const pawBoost = cat.pawSync?.active ? 1.14 : 1;
     const proj = projectPose(
       cat.clip,
       u,
       cat.yaw,
       cat.x,
       cat.y,
-      baseScale * appearance.scale,
+      baseScale * appearance.scale * pawBoost,
       cat.sx,
       cat.sy,
       cat.extraAirY,
       appearance.bodyType,
+      cat.pawSync,
     );
 
     drawYarn(ctx, cat.yarn);
@@ -336,11 +411,13 @@ export function createCompanionOverlay(options = {}) {
     if (cat.box) drawBoxBack(ctx, cat.box);
     if (cat.box && !behindFront) drawBoxFront(ctx, cat.box, appearance, false);
 
-    const lookTarget = cat.butterfly
-      ? { x: cat.butterfly.x, y: cat.butterfly.y }
-      : cat.pointer.active
-        ? { x: cat.pointer.x, y: cat.pointer.y }
-        : null;
+    const lookTarget = cat.pawSync?.active
+      ? { x: cat.pawSync.cursorX, y: cat.pawSync.cursorY }
+      : cat.butterfly
+        ? { x: cat.butterfly.x, y: cat.butterfly.y }
+        : cat.pointer.active
+          ? { x: cat.pointer.x, y: cat.pointer.y }
+          : null;
     const lookAngle = lookTarget ? Math.atan2(lookTarget.y - proj.head.y, lookTarget.x - proj.head.x) : null;
 
     ctx.save();
@@ -352,12 +429,22 @@ export function createCompanionOverlay(options = {}) {
       hideShadow: Boolean(cat.inBox),
       time: cat.time,
       lookAngle,
+      pawSync: cat.pawSync,
     });
     ctx.restore();
 
     if (cat.box && behindFront) drawBoxFront(ctx, cat.box, appearance, Boolean(cat.inBox));
     drawButterfly(ctx, cat.butterfly, cat.time);
     drawCatBubbleAndParticles(ctx, cat, proj, appearance);
+
+    // 貼玻璃壓扁擊掌＋淡霧掌印（置於活貓圖層最上層，呈現貼近螢幕玻璃之透視感）
+    if (glassHighFive) {
+      glassHighFive.t += dt;
+      drawGlassHighFive(ctx, glassHighFive, appearance, paintDoc);
+      if (glassHighFive.t >= glassHighFive.totalDur) {
+        glassHighFive = null;
+      }
+    }
 
     rafId = window.requestAnimationFrame(renderFrame);
   };
@@ -371,6 +458,8 @@ export function createCompanionOverlay(options = {}) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
       if (menuOpen) closeMenu(true);
+      if (pawStage?.isOpen()) closePawPad(true);
+      glassHighFive = null;
       if (ctx && canvas) ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
   };
@@ -481,6 +570,8 @@ export function createCompanionOverlay(options = {}) {
 
   const runMenuAction = (actionId) => {
     const sel = menuState?.selectedText || "";
+    const mx = menuState?.x ?? null;
+    const my = menuState?.y ?? null;
     closeMenu(true);
     if (!cat) return;
 
@@ -489,8 +580,12 @@ export function createCompanionOverlay(options = {}) {
         navigator.clipboard.writeText(sel).catch(() => {});
       }
       triggerAction(cat, "purrTurn");
-      cat.meowBubble = "複製好了！✦";
-      cat.meowTimer = 1.4;
+      cat.meowBubble = "✦";
+      cat.meowTimer = 0.85;
+    } else if (actionId === "paw") {
+      openPawPad(mx != null ? mx + 120 : null, my != null ? my + 120 : null);
+    } else if (actionId === "highfive") {
+      triggerHighFive();
     } else if (actionId === "yarn") {
       summonToy("yarn");
     } else if (actionId === "butterfly") {
@@ -503,8 +598,8 @@ export function createCompanionOverlay(options = {}) {
       const nextBody = appearance.bodyType === "munchkin" ? "standard" : "munchkin";
       const nextApp = api.updateAppearance({ bodyType: nextBody });
       triggerAction(cat, "purrTurn");
-      cat.meowBubble = nextBody === "munchkin" ? "變身短腿曼赤肯！" : "切換標準腿！";
-      cat.meowTimer = 1.4;
+      cat.meowBubble = "✦";
+      cat.meowTimer = 0.85;
       if (onAppearanceChange) onAppearanceChange({ appearance: nextApp, clearPaint: false });
     } else if (actionId === "cycle_coat") {
       const curIdx = COAT_IDS.indexOf(appearance.coat);
@@ -513,8 +608,8 @@ export function createCompanionOverlay(options = {}) {
       paintDoc = null;
       const nextApp = api.updateAppearance({ coat: nextCoatId });
       triggerAction(cat, "purrTurn");
-      cat.meowBubble = `換成${nextCoat.name}！✦`;
-      cat.meowTimer = 1.45;
+      cat.meowBubble = "✦";
+      cat.meowTimer = 0.85;
       if (onAppearanceChange) {
         onAppearanceChange({ appearance: { ...nextApp, name: nextCoat.name }, clearPaint: true });
       }
@@ -538,47 +633,50 @@ export function createCompanionOverlay(options = {}) {
     if (!cat || !shouldRender() || typeof document === "undefined" || typeof window === "undefined") return false;
     ensureMenuShadow();
     if (!menuShadow) return false;
+    closePawPad(true);
     closeMenu(false);
 
     const sel = String(selectedText || "").trim();
-    const menuW = 236;
-    const estH = sel ? 352 : 316;
+    const menuW = 210;
+    const estH = sel ? 386 : 356;
     const left = Math.round(Math.max(12, Math.min(window.innerWidth - menuW - 12, clientX)));
     const top = Math.round(Math.max(16, Math.min(window.innerHeight - estH - 14, clientY)));
 
     const panel = document.createElement("div");
     panel.className = "cat-ctx";
     panel.setAttribute("role", "menu");
-    panel.setAttribute("aria-label", "貓咪右鍵互動選單");
+    panel.setAttribute("aria-label", "貓咪互動選單");
     panel.style.left = `${left}px`;
     panel.style.top = `${top}px`;
 
     const head = document.createElement("p");
     head.className = "cat-ctx-head";
-    head.textContent = contextMenuMode === "page" ? "貓咪互動 · Shift+右鍵原生" : "貓咪互動 · 點貓或 Alt+右鍵";
+    head.textContent = contextMenuMode === "page" ? "Shift+右鍵 原生" : "Alt+右鍵";
     panel.appendChild(head);
 
     const coatMeta = COATS[appearance.coat] || COATS.jerry_blue;
     const isMunchkin = appearance.bodyType === "munchkin";
     const items = [];
     if (sel) {
-      items.push({ id: "copy", icon: "copy", label: "複製選取文字", meta: `${sel.length}字`, bubble: "幫你複製！✦" });
+      items.push({ id: "copy", icon: "copy", label: "複製", meta: `${sel.length}字`, bubble: "✦" });
     }
     items.push(
-      { id: "yarn", icon: "yarn", label: "丟毛線球", meta: "", bubble: "丟球球！快丟！" },
-      { id: "butterfly", icon: "butterfly", label: "放星塵蝴蝶", meta: "", bubble: "有發光蝴蝶！" },
-      { id: "box", icon: "box", label: "丟小紙箱", meta: "", bubble: "要鑽紙箱嗎？" },
-      { id: "roll", icon: "roll", label: "翻肚撒嬌", meta: "", bubble: "翻肚撒嬌嗎？" },
+      { id: "paw", icon: "paw", label: "捏肉球", meta: "", bubble: "♡" },
+      { id: "highfive", icon: "highfive", label: "擊掌", meta: "", bubble: "✦" },
+      { id: "yarn", icon: "yarn", label: "毛線球", meta: "", bubble: "✦" },
+      { id: "butterfly", icon: "butterfly", label: "蝴蝶", meta: "", bubble: "✦" },
+      { id: "box", icon: "box", label: "紙箱", meta: "", bubble: "✦" },
+      { id: "roll", icon: "roll", label: "翻肚", meta: "", bubble: "♡" },
       {
         id: "toggle_munchkin",
         icon: "munchkin",
-        label: "切換曼赤肯短腿",
-        meta: isMunchkin ? "短腿" : "標準",
-        bubble: isMunchkin ? "要變標準腿嗎？" : "變身短腿萌貓！",
+        label: "短腿",
+        meta: isMunchkin ? "曼赤肯" : "標準",
+        bubble: "✦",
       },
-      { id: "cycle_coat", icon: "coat", label: "快速換花色", meta: coatMeta.name, bubble: "換新毛色！✦" },
-      { id: "studio", icon: "studio", label: "開啟塗裝工作室", meta: "", bubble: "去畫專屬花色！" },
-      { id: "hide", icon: "hide", label: "暫時收起貓咪", meta: "", bubble: "先去休息囉…", muted: true },
+      { id: "cycle_coat", icon: "coat", label: "換花色", meta: coatMeta.name, bubble: "✦" },
+      { id: "studio", icon: "studio", label: "塗裝工坊", meta: "", bubble: "✦" },
+      { id: "hide", icon: "hide", label: "收起", meta: "", bubble: "~", muted: true },
     );
 
     for (const item of items) {
@@ -626,7 +724,7 @@ export function createCompanionOverlay(options = {}) {
       y: standY,
       menuX: standLeft ? left : left + menuW,
       menuY: top + 34,
-      label: "選哪個？✦",
+      label: "✦",
     });
     return true;
   };
@@ -639,8 +737,8 @@ export function createCompanionOverlay(options = {}) {
 
   const onPointerMove = (e) => {
     if (!cat || !shouldRender()) return;
-    if (menuOpen) {
-      // 選單開啟期間讓貓專心守在選單旁伸爪互動，不中途追游標跑開
+    if (menuOpen || pawStage?.isOpen()) {
+      // 選單或肉掌舞台開啟期間，活貓專心守在旁側同步反應，不中途追游標跑開
       cat.pointer.active = false;
       return;
     }
@@ -657,6 +755,11 @@ export function createCompanionOverlay(options = {}) {
   // 被動監聽點擊：不呼叫 preventDefault，確保 0 干擾網頁任何按鈕、連結或表單點擊
   const onPointerDown = (e) => {
     if (!cat || !shouldRender()) return;
+    if (pawStage?.isOpen()) {
+      if (pawStage.isEventInside(e)) return;
+      closePawPad(true);
+      return;
+    }
     if (menuOpen) {
       if (isEventInsideMenu(e)) return;
       closeMenu(true);
@@ -667,9 +770,8 @@ export function createCompanionOverlay(options = {}) {
     if (isPointNearCat(e.clientX, e.clientY)) {
       const now = Date.now();
       if (now - lastCatClickAt < 450) {
-        const cycle = ["box", "butterfly", "yarn"];
-        const nextToy = cycle[Math.floor(cat.time) % cycle.length];
-        summonToy(nextToy);
+        // 雙擊活貓 → 跳起貼玻璃壓扁擊掌＋淡霧掌印！
+        triggerHighFive();
       } else {
         triggerAction(cat, "purrTurn");
       }
@@ -679,6 +781,10 @@ export function createCompanionOverlay(options = {}) {
 
   const onContextMenu = (e) => {
     if (!enableContextMenu || !cat || !shouldRender()) return;
+    if (pawStage?.isOpen() && pawStage.isEventInside(e)) {
+      e.preventDefault();
+      return;
+    }
     if (isEventInsideMenu(e)) {
       e.preventDefault();
       return;
@@ -702,9 +808,15 @@ export function createCompanionOverlay(options = {}) {
   };
 
   const onKeyDown = (e) => {
-    if (e.key === "Escape" && menuOpen) {
-      closeMenu(true);
-      return;
+    if (e.key === "Escape") {
+      if (pawStage?.isOpen()) {
+        closePawPad(true);
+        return;
+      }
+      if (menuOpen) {
+        closeMenu(true);
+        return;
+      }
     }
     if (!enableHotkeys || !e.altKey || !e.shiftKey) return;
     const key = String(e.key || "").toUpperCase();
@@ -765,6 +877,11 @@ export function createCompanionOverlay(options = {}) {
       if (!mounted) return;
       mounted = false;
       closeMenu(false);
+      if (pawStage) {
+        pawStage.destroy();
+        pawStage = null;
+      }
+      glassHighFive = null;
       if (rafId && typeof window !== "undefined") {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
@@ -845,6 +962,9 @@ export function createCompanionOverlay(options = {}) {
 
     openContextMenuAt: (x, y, opts) => openMenuAt(x, y, opts),
     closeContextMenu: () => closeMenu(true),
+    openPawPad: (x, y) => openPawPad(x, y),
+    closePawPad: () => closePawPad(true),
+    triggerHighFive: (x, y) => triggerHighFive(x, y),
 
     summonBox: () => summonToy("box"),
     summonButterfly: () => summonToy("butterfly"),
@@ -867,6 +987,8 @@ export function createCompanionOverlay(options = {}) {
         active: shouldRender(),
         contextMenuMode,
         menuOpen,
+        pawPadOpen: Boolean(pawStage?.isOpen()),
+        highFiveActive: Boolean(glassHighFive),
         appearance: { ...appearance },
         clip: cat?.clip ?? "idle",
         catPos: cat ? { x: Math.round(cat.x), y: Math.round(cat.y) } : null,

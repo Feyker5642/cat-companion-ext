@@ -693,221 +693,370 @@ function drawBowTie(ctx, proj, headFrame, coat, { stickerMaskOnly = false, stick
   ctx.restore();
 }
 
-// 計算圍巾 3D 頸環與自然垂墜巾尾幾何（下巴下方留足呼吸空間，絕不蓋住貓咪鼻嘴）
+// 計算真 3D 環繞頸部圍巾幾何：依 3D 頸環座標投影切分為「後頸繞層（主體前繪製）」與「前頸貼合環繞層（主體後繪製）」＋側前頸結點自然下垂巾尾
 function computeScarfGeometry(proj, headFrame, time) {
   const s = proj.scale;
+  const pose = proj.pose;
   const yaw = proj.yaw;
   const sinY = Math.sin(yaw);
   const cosY = Math.cos(yaw);
-  const pose = proj.pose;
   const absCos = Math.abs(cosY);
-  const facingDir = cosY >= 0 ? 1 : -1;
+  const roundness = proj.bodyRoundness || 1;
+
+  // 3D 頸環中心與傾斜軌道：前喉微低貼胸（嚴守下巴下方淨空 >=3*s）、後頸緊貼後腦勺輪廓至背頸外緣，360° 旋轉皆完全環繞絕不橫凸也不提前截斷
+  const cx3 = pose.chest.x * 0.9 + pose.head.x * 0.1;
+  const rx3 = 11.4 * roundness;
+  const rz3 = 11.5 * roundness;
+  const yFront = pose.head.y + 17.1;
+  const yBack = pose.head.y + 14.0;
+  const yMid = (yFront + yBack) * 0.5;
+  const yTilt = (yFront - yBack) * 0.5;
+
+  const centerPt = proj.projectPoint({ x: cx3, y: yMid, z: 0 });
+  const centerDepth = centerPt.depth;
+
+  // 取 32 個 3D 環點，依深度精準分出後頸繞層與前頸貼合層（交界微重疊確保 0 縫隙）
+  const sampleRingPt = (theta) => {
+    const c = Math.cos(theta);
+    const sn = Math.sin(theta);
+    const pt = proj.projectPoint({
+      x: cx3 + c * rx3,
+      y: yMid + c * yTilt,
+      z: sn * rz3,
+    });
+    return { theta, x: pt.x, y: pt.y, depth: pt.depth, relDepth: pt.depth - centerDepth };
+  };
+
+  // 以相對深度找出環上最靠近鏡頭的角度 thetaFront，將環連續切為前弧 [-π/2, +π/2] 與後弧 [+π/2, +3π/2]
+  const thetaFront = Math.atan2(rz3 * cosY, rx3 * sinY);
+  const steps = 18;
+  const overlap = 0.08;
+  const buildArc = (startA, endA) => {
+    const pts = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const u = i / steps;
+      const th = startA + (endA - startA) * u;
+      pts.push(sampleRingPt(th));
+    }
+    return pts;
+  };
+
+  const frontArc = buildArc(thetaFront - Math.PI * 0.5 - overlap, thetaFront + Math.PI * 0.5 + overlap);
+  const backArc = buildArc(thetaFront + Math.PI * 0.5 - overlap, thetaFront + Math.PI * 1.5 + overlap);
+
+  const upX = headFrame.upX;
+  const upY = headFrame.upY;
+  const halfH = 3.05 * s;
+
+  // 計算前弧上緣最高點（供防遮鼻嘴單元測試檢核，正面／45°／正側面皆留足呼吸淨空）
+  const frontTopEdgeY = frontArc.reduce((best, pt) => Math.min(best, pt.y - halfH), Infinity);
+  // 計算前弧 X 範圍（供 0° 正側面檢核絕無橫凸紅舌頭）
+  let frontMinX = Infinity;
+  let frontMaxX = -Infinity;
+  for (const pt of frontArc) {
+    if (pt.x < frontMinX) frontMinX = pt.x;
+    if (pt.x > frontMaxX) frontMaxX = pt.x;
+  }
+
+  // 側前頸結點（固定在貓體右前胸 θ=+0.22π）：正面偏左胸微垂、45° 順肩垂、0° 貼胸自然下垂、背面 -90° 收在身後微露尾端！
+  const knotTheta = 0.22 * Math.PI;
+  const knot3 = {
+    x: cx3 + Math.cos(knotTheta) * rx3,
+    y: yMid + Math.cos(knotTheta) * yTilt + 1.1,
+    z: Math.sin(knotTheta) * rz3,
+  };
+  const knotPt = proj.projectPoint(knot3);
+  const knotRelDepth = knotPt.depth - centerDepth;
+  const knotInFront = knotRelDepth >= -1.2;
+
+  // 巾尾受重力順胸口自然向下垂墜，底部不超過腳掌地線
+  const pawFloorY = Math.max(proj.pawFL.y, proj.pawFR.y, proj.pawBL.y, proj.pawBR.y);
+  const sway = Math.sin(time * 2.8) * 1.1 * s;
+  const rawLen = 9.2 * s;
+  const maxDrop = Math.max(6.2 * s, pawFloorY - knotPt.y + 0.6 * s);
+  const tailLen = Math.min(rawLen, maxDrop);
+  // 側面微順胸口曲線略向身內貼合，背面略外探微露可愛條紋尾端
   const isBack = sinY < -0.25;
-
-  const neckF = proj.projectPoint({ x: pose.chest.x + 8.6, y: pose.chest.y + 2.4, z: 0 });
-  const neckB = proj.projectPoint({ x: pose.chest.x - 6.8, y: pose.chest.y - 1.4, z: 0 });
-  const neckMid = proj.projectPoint({ x: pose.chest.x + 2.0, y: pose.chest.y + 1.2, z: 0 });
-
-  // 正面／45°／正側面中心點隨視角連續過渡
-  const cx = isBack
-    ? neckB.x * 0.5 + neckMid.x * 0.5
-    : neckMid.x * (0.45 + absCos * 0.25) + neckF.x * (0.55 - absCos * 0.25);
-
-  const frontness = clamp((sinY + 0.1) / 0.9, 0, 1);
-  const rawY = isBack
-    ? Math.max(neckMid.y, proj.head.y + 13.6 * s)
-    : neckMid.y * 0.45 + neckF.y * 0.55;
-
-  // 防遮鼻嘴硬底線：正面圍巾環中心至少在 head.y + 16.4*s，半高 3.9*s → 上緣 <= head.y + 12.5*s，離嘴鼻保留 4.5*s+ 淨空！
-  const chinGuardY = proj.head.y + (14.6 + frontness * 1.9) * s;
-  const pawLimitY = Math.max(proj.pawFL.y, proj.pawFR.y) - 6.8 * s;
-  const cy = isBack
-    ? rawY
-    : clamp(Math.max(rawY, chinGuardY), proj.head.y + 14.4 * s, Math.max(proj.head.y + 15.8 * s, pawLimitY));
-
-  const ringRx = (12.8 - absCos * 1.35) * s;
-  const ringRy = (3.85 - absCos * 0.22) * s;
-  // 側面微斜貼合前胸與後頸自然傾角
-  const tilt = headFrame.rollAngle * 0.55 + (isBack ? 0 : facingDir * absCos * 0.22);
-  const sway = Math.sin(time * 3.2) * 1.35 * s;
+  const tailDriftX = isBack ? 5.6 * s : -cosY * 1.5 * s - sinY * 1.1 * s;
 
   return {
-    cx,
-    cy,
-    topEdgeY: cy - ringRy,
-    ringRx,
-    ringRy,
-    tilt,
+    frontArc,
+    backArc,
+    centerPt,
+    centerDepth,
+    upX,
+    upY,
+    halfH,
+    topEdgeY: frontTopEdgeY,
+    frontMinX,
+    frontMaxX,
+    knotPt,
+    knotInFront,
+    knotRelDepth,
+    tailLen,
+    tailDriftX,
     sway,
     isBack,
     sinY,
     cosY,
     absCos,
-    facingDir,
-    frontness,
   };
 }
 
-function traceScarfRing(ctx, rx, ry, droop) {
-  // 胖嘟嘟微笑弧圍巾主環（上下圓弧包覆頸部，絕非生硬扁橢圓！）
+function traceRibbonArc(ctx, arcPts, upX, upY, halfH, taperEnds = 0.72) {
+  const n = arcPts.length;
+  if (n < 2) return;
+  const topPts = [];
+  const botPts = [];
+  for (let i = 0; i < n; i += 1) {
+    const u = i / (n - 1);
+    // 兩端貼進頸側輪廓時柔和微收（taperEnds），像真布料繞進貓頸兩側，絕不方塊橫截！
+    const endBell = Math.sin(u * Math.PI);
+    const h = halfH * (taperEnds + (1 - taperEnds) * Math.pow(endBell, 0.55));
+    const p = arcPts[i];
+    topPts.push({ x: p.x + upX * h, y: p.y + upY * h });
+    botPts.push({ x: p.x - upX * h, y: p.y - upY * h });
+  }
+
   ctx.beginPath();
-  ctx.moveTo(-rx, -ry * 0.35);
-  ctx.bezierCurveTo(-rx * 0.55, -ry * 1.02, rx * 0.55, -ry * 1.02, rx, -ry * 0.35);
-  ctx.bezierCurveTo(rx * 1.12, ry * 0.22, rx * 1.06, ry * 0.92, rx * 0.62, ry * 1.05 + droop * 0.45);
-  ctx.bezierCurveTo(rx * 0.2, ry * 1.2 + droop, -rx * 0.2, ry * 1.2 + droop, -rx * 0.62, ry * 1.05 + droop * 0.45);
-  ctx.bezierCurveTo(-rx * 1.06, ry * 0.92, -rx * 1.12, ry * 0.22, -rx, -ry * 0.35);
+  ctx.moveTo(topPts[0].x, topPts[0].y);
+  for (let i = 1; i < n; i += 1) {
+    const prev = topPts[i - 1];
+    const cur = topPts[i];
+    ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + cur.x) * 0.5, (prev.y + cur.y) * 0.5);
+  }
+  ctx.lineTo(topPts[n - 1].x, topPts[n - 1].y);
+
+  // 右端圓弧繞進頸邊
+  const lastTop = topPts[n - 1];
+  const lastBot = botPts[n - 1];
+  const rMidX = (lastTop.x + lastBot.x) * 0.5;
+  const rMidY = (lastTop.y + lastBot.y) * 0.5;
+  const rTanX = arcPts[n - 1].x - arcPts[n - 2].x;
+  const rTanY = arcPts[n - 1].y - arcPts[n - 2].y;
+  const rLen = Math.hypot(rTanX, rTanY) || 1;
+  ctx.quadraticCurveTo(rMidX + (rTanX / rLen) * halfH * 0.52, rMidY + (rTanY / rLen) * halfH * 0.52, lastBot.x, lastBot.y);
+
+  for (let i = n - 2; i >= 0; i -= 1) {
+    const prev = botPts[i + 1];
+    const cur = botPts[i];
+    ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + cur.x) * 0.5, (prev.y + cur.y) * 0.5);
+  }
+  ctx.lineTo(botPts[0].x, botPts[0].y);
+
+  // 左端圓弧繞進頸邊
+  const firstTop = topPts[0];
+  const firstBot = botPts[0];
+  const lMidX = (firstTop.x + firstBot.x) * 0.5;
+  const lMidY = (firstTop.y + firstBot.y) * 0.5;
+  const lTanX = arcPts[0].x - arcPts[1].x;
+  const lTanY = arcPts[0].y - arcPts[1].y;
+  const lLen = Math.hypot(lTanX, lTanY) || 1;
+  ctx.quadraticCurveTo(lMidX + (lTanX / lLen) * halfH * 0.52, lMidY + (lTanY / lLen) * halfH * 0.52, firstTop.x, firstTop.y);
   ctx.closePath();
 }
 
-function traceScarfTail(ctx, g, s) {
-  const { isBack, absCos, facingDir, sway, ringRx, ringRy } = g;
-  if (absCos > 0.58 && !isBack) {
-    // 側面／3/4 側面：巾尾從主環後方柔順垂飄，根部完全收進主環下緣零折角
-    const backDir = -facingDir;
-    const ax = backDir * ringRx * 0.44;
-    const ay = ringRy * 0.25;
-    const tipX = ax + backDir * (8.6 * s) + sway * 0.5;
-    const tipY = ay + 9.8 * s + Math.abs(sway) * 0.2;
-    ctx.beginPath();
-    ctx.moveTo(ax - backDir * 2.6 * s, ay - 0.6 * s);
-    ctx.quadraticCurveTo(ax + backDir * 4.6 * s, ay + 2.2 * s, tipX + backDir * 1.2 * s, tipY - 1.6 * s);
-    ctx.quadraticCurveTo(tipX + backDir * 0.1 * s, tipY + 1.4 * s, tipX - backDir * 3.6 * s, tipY + 2.1 * s);
-    ctx.quadraticCurveTo(ax + backDir * 0.6 * s, ay + 6.8 * s, ax - backDir * 4.0 * s, ay + 2.8 * s);
-    ctx.closePath();
-    return { stripeA: { x1: tipX - backDir * 1.0 * s, y1: tipY - 1.9 * s, x2: tipX - backDir * 4.0 * s, y2: tipY + 0.6 * s } };
-  }
-
-  // 正面或背面：巾尾偏一側溫柔垂落胸前／背脊（不長到拖地也不擋雙腳）
-  const side = isBack ? 1 : -1;
-  const ax = side * ringRx * 0.34;
-  const ay = ringRy * 0.35;
-  const len = (isBack ? 10.6 : 9.6) * s;
-  const wTop = 3.2 * s;
-  const wBot = 3.9 * s;
-  const bx = ax + side * 2.1 * s + sway * 0.45;
+function traceDrapingScarfTail(ctx, g, s) {
+  const ax = g.knotPt.x;
+  const ay = g.knotPt.y + g.halfH * 0.22;
+  const len = g.tailLen;
+  const wTop = 2.85 * s;
+  const wBot = 3.55 * s;
+  const bx = ax + g.tailDriftX + g.sway * 0.45;
   const by = ay + len;
+  const midX = (ax + bx) * 0.5 + g.sway * 0.18;
+  const midY = ay + len * 0.52;
+
   ctx.beginPath();
-  ctx.moveTo(ax - wTop, ay);
-  ctx.quadraticCurveTo(ax - wTop * 0.85 + side * 0.8 * s, ay + len * 0.54, bx - wBot, by);
-  ctx.quadraticCurveTo(bx, by + 1.45 * s, bx + wBot, by - 0.25 * s);
-  ctx.quadraticCurveTo(ax + wTop * 0.95 + side * 1.2 * s, ay + len * 0.5, ax + wTop, ay - 0.4 * s);
+  ctx.moveTo(ax - wTop, ay - 0.5 * s);
+  ctx.quadraticCurveTo(midX - wTop * 0.96, midY, bx - wBot, by - 0.4 * s);
+  ctx.quadraticCurveTo(bx, by + 1.35 * s, bx + wBot, by - 0.4 * s);
+  ctx.quadraticCurveTo(midX + wTop * 0.98, midY, ax + wTop, ay - 0.5 * s);
   ctx.closePath();
+
   return {
-    stripeA: {
-      x1: bx - wBot * 0.88,
-      y1: by - 2.4 * s,
-      x2: bx + wBot * 0.88,
-      y2: by - 2.6 * s,
+    stripe: {
+      x1: bx - wBot * 0.92,
+      y1: by - 2.3 * s,
+      x2: bx + wBot * 0.92,
+      y2: by - 2.3 * s,
     },
   };
 }
 
-function drawScarf(ctx, proj, headFrame, coat, time, { stickerMaskOnly = false, stickerPad = 0 } = {}) {
+function drawScarfTailPiece(ctx, g, s, ink, lineW, darker = false) {
+  const tailMeta = traceDrapingScarfTail(ctx, g, s);
+  const grad = ctx.createLinearGradient(g.knotPt.x, g.knotPt.y, g.knotPt.x, g.knotPt.y + g.tailLen + 2 * s);
+  grad.addColorStop(0, darker ? "#C43045" : "#E4455A");
+  grad.addColorStop(1, darker ? "#9A1F31" : "#BA293E");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = darker ? "#E6BC58" : "#FFD670";
+  ctx.lineWidth = 1.65 * s;
+  ctx.beginPath();
+  ctx.moveTo(tailMeta.stripe.x1, tailMeta.stripe.y1);
+  ctx.lineTo(tailMeta.stripe.x2, tailMeta.stripe.y2);
+  ctx.stroke();
+
+  // 垂墜柔光高光
+  ctx.fillStyle = "rgba(255, 238, 240, 0.22)";
+  ctx.beginPath();
+  ctx.ellipse(g.knotPt.x + g.tailDriftX * 0.35 - 0.6 * s, g.knotPt.y + g.tailLen * 0.42, 1.3 * s, g.tailLen * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  traceDrapingScarfTail(ctx, g, s);
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = lineW;
+  ctx.stroke();
+}
+
+// 繪製真環繞 3D 圍巾：layer = "back"（頭胸主體前繪製後頸環與身後尾端）| "front"（主體後繪製前頸環、垂墜巾尾與摺結）| "both"（僅 Pass 2 白貼紙底層用）
+function drawScarfLayer(ctx, proj, headFrame, coat, time, { layer = "front", stickerMaskOnly = false, stickerPad = 0 } = {}) {
   const s = proj.scale;
   const g = computeScarfGeometry(proj, headFrame, time);
   const ink = getAccessoryInk(coat);
-  const lineW = 1.44 * s;
-  const droop = (g.isBack ? 0.8 : 1.55) * s;
+  const lineW = 1.42 * s;
 
   ctx.save();
-  ctx.translate(g.cx, g.cy);
-  ctx.rotate(g.tilt);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
   if (stickerMaskOnly) {
-    // Pass 2 貼紙外白底層融合：飄出貓身外的巾尾與圍巾兩側自然擁有與貓咪一致的純白刀模邊
+    // Pass 2 貼紙外白底層融合：同時包覆後頸弧、前頸弧與自然下垂巾尾，0 割痕零缺角
     ctx.fillStyle = "#FFFFFF";
     ctx.strokeStyle = "#FFFFFF";
     ctx.lineWidth = stickerPad * 2 + lineW;
-    traceScarfTail(ctx, g, s);
+    traceRibbonArc(ctx, g.backArc, g.upX, g.upY, g.halfH, 0.72);
     ctx.fill();
     ctx.stroke();
-    traceScarfRing(ctx, g.ringRx, g.ringRy, droop);
+    traceRibbonArc(ctx, g.frontArc, g.upX, g.upY, g.halfH, 0.74);
+    ctx.fill();
+    ctx.stroke();
+    traceDrapingScarfTail(ctx, g, s);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
     return;
   }
 
-  // 1) 貼合毛皮的極淡接觸陰影
+  if (layer === "back") {
+    // 1) 若巾尾位於貓體背面（如背面 -90° 或朝左 180°），先在後層繪製微露於身側的垂墜巾尾
+    if (!g.knotInFront) {
+      drawScarfTailPiece(ctx, g, s, ink, lineW, true);
+    }
+
+    // 2) 後頸繞層（略深暖紅以表現遠側遮陰立體感，自然繞入貓頸輪廓背後）
+    traceRibbonArc(ctx, g.backArc, g.upX, g.upY, g.halfH * 0.96, 0.74);
+    const backGrad = ctx.createLinearGradient(
+      g.centerPt.x,
+      g.centerPt.y - g.halfH * 2,
+      g.centerPt.x,
+      g.centerPt.y + g.halfH * 2,
+    );
+    backGrad.addColorStop(0, "#CF354A");
+    backGrad.addColorStop(1, "#9B1F32");
+    ctx.fillStyle = backGrad;
+    ctx.fill();
+
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = lineW * 0.94;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // --- Front Layer（前頸貼合環繞層 ＋ 自然向下垂墜巾尾 ＋ 側前頸摺結） ---
+
+  // 1) 貼合毛皮的柔和接觸陰影
   ctx.save();
+  ctx.translate(0, 1.5 * s);
+  traceRibbonArc(ctx, g.frontArc, g.upX, g.upY, g.halfH * 0.95, 0.7);
   ctx.fillStyle = "rgba(24, 28, 46, 0.16)";
-  ctx.beginPath();
-  ctx.ellipse(0, g.ringRy * 0.72 + droop * 0.35, g.ringRx * 0.96, g.ringRy * 0.65, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // 2) 自然垂墜巾尾（先畫在圍巾主環下方）
-  const tailMeta = traceScarfTail(ctx, g, s);
-  const tailGrad = ctx.createLinearGradient(0, 0, 0, 12 * s);
-  tailGrad.addColorStop(0, "#D8384D");
-  tailGrad.addColorStop(1, "#B7283C");
-  ctx.fillStyle = tailGrad;
-  ctx.fill();
+  // 2) 巾尾位於前側時，先於主環下方繪製自然下垂胸口的針織巾尾
+  if (g.knotInFront) {
+    drawScarfTailPiece(ctx, g, s, ink, lineW, false);
+  }
 
-  ctx.save();
-  ctx.clip();
-  ctx.strokeStyle = "#FFD670";
-  ctx.lineWidth = 1.65 * s;
-  ctx.beginPath();
-  ctx.moveTo(tailMeta.stripeA.x1, tailMeta.stripeA.y1);
-  ctx.lineTo(tailMeta.stripeA.x2, tailMeta.stripeA.y2);
-  ctx.stroke();
-  ctx.restore();
-
-  traceScarfTail(ctx, g, s);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = lineW;
-  ctx.stroke();
-
-  // 3) 胖嘟嘟手繪針織圍巾主環
-  traceScarfRing(ctx, g.ringRx, g.ringRy, droop);
-  const ringGrad = ctx.createLinearGradient(0, -g.ringRy, 0, g.ringRy + droop);
+  // 3) 3D 貼合頸部針織主環（沿真實 3D 頸環平滑彎曲，兩端柔順收進貓體輪廓！）
+  traceRibbonArc(ctx, g.frontArc, g.upX, g.upY, g.halfH, 0.74);
+  const minY = g.topEdgeY;
+  const maxY = g.topEdgeY + g.halfH * 3.2;
+  const ringGrad = ctx.createLinearGradient(0, minY, 0, maxY);
   ringGrad.addColorStop(0, "#F56476");
   ringGrad.addColorStop(0.54, "#DF3F54");
-  ringGrad.addColorStop(1, "#BA2B40");
+  ringGrad.addColorStop(1, "#B5283D");
   ctx.fillStyle = ringGrad;
   ctx.fill();
 
-  // 針織條紋與柔和布面高光（嚴格 clip 於主環內，絕不溢出！）
+  // 針織金條紋與柔亮高光（隨 3D 角度 θ 真正跟著圍巾旋轉！）
   ctx.save();
   ctx.clip();
+  const stripeThetas = [-0.55 * Math.PI, -0.15 * Math.PI, 0.28 * Math.PI, 0.75 * Math.PI];
   ctx.strokeStyle = "#FFD670";
-  ctx.lineWidth = 1.75 * s;
-  for (const sx of [-g.ringRx * 0.44, g.ringRx * 0.44]) {
-    ctx.beginPath();
-    ctx.moveTo(sx - 1.1 * s, -g.ringRy * 1.15);
-    ctx.quadraticCurveTo(sx + 0.4 * s, 0, sx + 1.1 * s, g.ringRy * 1.35 + droop);
-    ctx.stroke();
+  ctx.lineWidth = 1.68 * s;
+  for (const st of stripeThetas) {
+    // 找離該條紋角最近的前弧點（僅在位於前弧內時繪製）
+    let bestPt = null;
+    let bestDiff = Infinity;
+    for (const pt of g.frontArc) {
+      const diff = Math.abs(Math.atan2(Math.sin(pt.theta - st), Math.cos(pt.theta - st)));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestPt = pt;
+      }
+    }
+    if (bestPt && bestDiff < 0.24) {
+      ctx.beginPath();
+      ctx.moveTo(bestPt.x + g.upX * (g.halfH * 1.25) - 0.5 * s, bestPt.y + g.upY * (g.halfH * 1.25));
+      ctx.quadraticCurveTo(bestPt.x + 0.5 * s, bestPt.y, bestPt.x - g.upX * (g.halfH * 1.25) + 0.5 * s, bestPt.y - g.upY * (g.halfH * 1.25));
+      ctx.stroke();
+    }
   }
-  // 細膩針織壓線與頂部柔亮高光
-  ctx.strokeStyle = "rgba(110, 22, 36, 0.28)";
-  ctx.lineWidth = 0.85 * s;
+
+  // 沿前弧中段繪製溫潤針織頂高光與底摺紋
+  ctx.strokeStyle = "rgba(255, 240, 242, 0.34)";
+  ctx.lineWidth = 1.35 * s;
   ctx.beginPath();
-  ctx.moveTo(-g.ringRx * 0.78, g.ringRy * 0.28);
-  ctx.quadraticCurveTo(0, g.ringRy * 0.85 + droop * 0.65, g.ringRx * 0.78, g.ringRy * 0.28);
+  for (let i = 2; i < g.frontArc.length - 2; i += 1) {
+    const pt = g.frontArc[i];
+    const hx = pt.x + g.upX * (g.halfH * 0.42);
+    const hy = pt.y + g.upY * (g.halfH * 0.42);
+    if (i === 2) ctx.moveTo(hx, hy);
+    else ctx.lineTo(hx, hy);
+  }
   ctx.stroke();
 
-  ctx.fillStyle = "rgba(255, 240, 242, 0.28)";
+  ctx.strokeStyle = "rgba(104, 20, 34, 0.26)";
+  ctx.lineWidth = 0.85 * s;
   ctx.beginPath();
-  ctx.ellipse(0, -g.ringRy * 0.45, g.ringRx * 0.66, g.ringRy * 0.34, 0, 0, Math.PI * 2);
-  ctx.fill();
+  for (let i = 2; i < g.frontArc.length - 2; i += 1) {
+    const pt = g.frontArc[i];
+    const lx = pt.x - g.upX * (g.halfH * 0.36);
+    const ly = pt.y - g.upY * (g.halfH * 0.36);
+    if (i === 2) ctx.moveTo(lx, ly);
+    else ctx.lineTo(lx, ly);
+  }
+  ctx.stroke();
   ctx.restore();
 
-  // 與貓咪本體一致的深色圓潤外框
-  traceScarfRing(ctx, g.ringRx, g.ringRy, droop);
+  // 一致手繪深色圓潤描邊
+  traceRibbonArc(ctx, g.frontArc, g.upX, g.upY, g.halfH, 0.74);
   ctx.strokeStyle = ink;
   ctx.lineWidth = lineW;
   ctx.stroke();
 
-  // 4) 正面／45° 時於巾尾交會處補一個小巧澎潤圍巾摺結，銜接自然有層次
-  if (!g.isBack && g.absCos <= 0.58) {
-    const kx = -g.ringRx * 0.34;
-    const ky = g.ringRy * 0.26;
-    ctx.fillStyle = "#EB4E62";
+  // 4) 前側結點澎潤針織小摺結（銜接環體與自然垂墜巾尾）
+  if (g.knotInFront) {
+    ctx.fillStyle = "#EC5165";
     ctx.beginPath();
-    ctx.ellipse(kx, ky, 3.3 * s, 2.55 * s, -0.18, 0, Math.PI * 2);
+    ctx.ellipse(g.knotPt.x, g.knotPt.y + 0.5 * s, 3.15 * s, 2.45 * s, -0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = ink;
     ctx.lineWidth = lineW * 0.92;
@@ -1093,6 +1242,8 @@ export function computeAccessoryMetrics(proj, appearance = {}) {
   const bow = computeBowGeometry(proj, headFrame);
   const scarf = computeScarfGeometry(proj, headFrame, 0);
   const halo = computeHaloAnchor(proj, headFrame, { earStyle, materialId, time: 0 });
+  // 側面檢核：前頸環最前緣與胸膛外緣之差（<= 2.5*s 確保貼胸絕無紅條橫凸）
+  const chestFrontEdgeX = proj.chest.x + (11.8 * (proj.bodyRoundness || 1)) * s;
   return {
     noseY,
     mouthY,
@@ -1100,6 +1251,10 @@ export function computeAccessoryMetrics(proj, appearance = {}) {
     bowClearanceFromMouth: bow.topEdgeY - mouthY,
     scarfTopY: scarf.topEdgeY,
     scarfClearanceFromMouth: scarf.topEdgeY - mouthY,
+    scarfBackPointCount: scarf.backArc.length,
+    scarfFrontPointCount: scarf.frontArc.length,
+    scarfFrontProtrusionFromChest: scarf.frontMaxX - chestFrontEdgeX,
+    scarfWrapsBehindNeck: scarf.backArc.some((pt) => pt.relDepth < -1.0) && scarf.frontArc.some((pt) => pt.relDepth > 1.0),
     haloClearanceFromEarTip: halo.clearance,
     haloY: halo.y,
   };
@@ -1639,11 +1794,12 @@ function renderSingleEye(ctx, eye, { faceStyle, faceRoll, em, s, coat, isCosmicR
 export function drawCosmicCat(
   ctx,
   proj,
-  { coatName = "jerry_blue", appearance = null, paintDoc = null, showBones = false, hideShadow = false, time = 0, lookAngle = null } = {},
+  { coatName = "jerry_blue", appearance = null, paintDoc = null, showBones = false, hideShadow = false, time = 0, lookAngle = null, pawSync = null } = {},
 ) {
   const coat = appearance ? resolveCoat(appearance) : resolveCoat(coatName);
   const effectiveCoatId = appearance?.coat ?? coatName;
-  const faceStyle = appearance?.faceStyle ?? "star";
+  const syncMood = pawSync?.active ? pawSync.mood : null;
+  const faceStyle = syncMood === "claw" ? "cool" : (appearance?.faceStyle ?? "star");
   const accessory = appearance?.accessory ?? "none";
   const earStyle = appearance?.earStyle ?? "classic";
   const materialId = appearance?.material ?? "short_fur";
@@ -1820,20 +1976,34 @@ export function drawCosmicCat(
   }
   stctx.drawImage(mc, 0, 0, size, size);
 
-  // 將超出貓咪輪廓的配件（領結／圍巾巾尾）一併融合進純白刀模貼紙底層，消除毛皮白割痕同時維持完整白邊貼紙感！
+  // 將超出貓咪輪廓的配件（領結／真環繞 3D 圍巾與巾尾）一併融合進純白刀模貼紙底層，消除毛皮白割痕同時維持完整白邊貼紙感！
   if (accessory === "bow" || accessory === "scarf") {
     stctx.save();
     stctx.translate(-drawX, -drawY);
     if (accessory === "bow") {
       drawBowTie(stctx, proj, headFrame, coat, { stickerMaskOnly: true, stickerPad: stickerBorder });
     } else if (accessory === "scarf") {
-      drawScarf(stctx, proj, headFrame, coat, time, { stickerMaskOnly: true, stickerPad: stickerBorder });
+      drawScarfLayer(stctx, proj, headFrame, coat, time, { layer: "both", stickerMaskOnly: true, stickerPad: stickerBorder });
     }
     stctx.restore();
   }
 
   ctx.save();
   if (!hideShadow) drawGroundShadow(ctx, proj, ox, oy);
+
+  // 肉球揉捏／開花同步呼嚕暖光環（畫於活貓背後，溫潤強化同步連結感）
+  if (syncMood === "bloom" || (syncMood === "squish" && (pawSync?.pressure || 0) > 0.25)) {
+    const auraAlpha = syncMood === "bloom" ? 0.36 : 0.24 * Math.max(0.5, pawSync?.pressure || 0);
+    const auraR = (syncMood === "bloom" ? 48 : 42) * s;
+    const aura = ctx.createRadialGradient(proj.chest.x, proj.chest.y - 8 * s, 6 * s, proj.chest.x, proj.chest.y - 8 * s, auraR);
+    aura.addColorStop(0, `rgba(255, 162, 194, ${auraAlpha.toFixed(3)})`);
+    aura.addColorStop(0.65, `rgba(255, 220, 174, ${(auraAlpha * 0.45).toFixed(3)})`);
+    aura.addColorStop(1, "rgba(255, 210, 220, 0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(proj.chest.x, proj.chest.y - 8 * s, auraR, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   const haloPos = computeHaloAnchor(proj, headFrame, { earStyle, materialId, time });
   const haloX = haloPos.x;
@@ -1849,6 +2019,11 @@ export function drawCosmicCat(
   ctx.shadowOffsetY = 3;
   ctx.drawImage(stc, drawX, drawY, size, size);
   ctx.restore();
+
+  // 真環繞 3D 圍巾「後頸繞層」：畫在頭／胸主體之前，讓貓身與頭部自然遮擋後段環帶，徹底呈現前後立體環繞感！
+  if (accessory === "scarf") {
+    drawScarfLayer(ctx, proj, headFrame, coat, time, { layer: "back" });
+  }
 
   if (coat.innerStroke) {
     mctx.clearRect(0, 0, size, size);
@@ -1878,7 +2053,7 @@ export function drawCosmicCat(
   const eyeLVis = eyeL.visible;
   const eyeRVis = eyeR.visible;
   const isCosmicRingEye = coat.id === "cosmic_black";
-  const em = proj.pose.eyeMode;
+  const em = syncMood === "squish" || syncMood === "bloom" ? "happy" : syncMood === "claw" ? "normal" : proj.pose.eyeMode;
 
   renderSingleEye(ctx, eyeL, { faceStyle, faceRoll, em, s, coat, isCosmicRingEye, accessory, time, lookAngle });
   renderSingleEye(ctx, eyeR, { faceStyle, faceRoll, em, s, coat, isCosmicRingEye, accessory, time, lookAngle });
@@ -1915,7 +2090,8 @@ export function drawCosmicCat(
     ctx.restore();
   }
 
-  if (proj.pose.blush && coat.blush && eyeLVis && eyeRVis) {
+  const showBlush = Boolean(proj.pose.blush || syncMood === "squish" || syncMood === "bloom");
+  if (showBlush && coat.blush && eyeLVis && eyeRVis) {
     ctx.save();
     ctx.fillStyle = coat.blush;
     for (const [ep, dir] of [[eyeL, -1], [eyeR, 1]]) {
@@ -1950,7 +2126,7 @@ export function drawCosmicCat(
   const head3 = proj.pose.head;
   const mouth3 = { x: head3.x + 11.4, y: head3.y + 5.2, z: 0 };
   const mouthP = proj.projectPoint(mouth3);
-  const mm = proj.pose.mouthMode;
+  const mm = syncMood === "squish" || syncMood === "bloom" ? "smile" : syncMood === "claw" ? "closed" : proj.pose.mouthMode;
   const mouthVisible = !useSideCarvedMouth && mouthP.depth >= proj.head.depth + 0.5;
   const useDittoDefaultMouth = faceStyle === "ditto" && (mm === "closed" || mm === "smile");
 
@@ -2038,7 +2214,7 @@ export function drawCosmicCat(
   } else if (accessory === "bow") {
     drawBowTie(ctx, proj, headFrame, coat);
   } else if (accessory === "scarf") {
-    drawScarf(ctx, proj, headFrame, coat, time);
+    drawScarfLayer(ctx, proj, headFrame, coat, time, { layer: "front" });
   }
 
   if (showBones) {
@@ -2431,28 +2607,53 @@ export function drawBoxFront(ctx, box, coatOrAppearance = null, showRimPaws = fa
 
 export function drawCatBubbleAndParticles(ctx, cat, proj, appearance = null) {
   if (cat.meowTimer > 0 && cat.meowBubble) {
+    const label = String(cat.meowBubble).trim();
+    const isMicroSymbol = label.length <= 2;
     ctx.save();
-    ctx.font = "700 11.5px system-ui, sans-serif";
-    const tw = ctx.measureText(cat.meowBubble).width + 18;
+    ctx.font = isMicroSymbol ? "700 13px system-ui, sans-serif" : "700 11px system-ui, sans-serif";
     const hf = computeHeadFrame(proj);
     const earExtra = appearance?.earStyle === "tall" ? 5 * proj.scale : 0;
     const haloExtra = appearance?.accessory === "halo" ? 13 * proj.scale : 0;
-    const bubbleOffset = hf.earDist + 30 * proj.scale + earExtra + haloExtra;
+    const bubbleOffset = hf.earDist + 28 * proj.scale + earExtra + haloExtra;
     const topX = proj.head.x + hf.upX * bubbleOffset;
     const topY = proj.head.y + hf.upY * bubbleOffset;
-    const bx = Math.max(tw * 0.5 + 8, Math.min(cat.w - tw * 0.5 - 8, topX));
-    const by = Math.max(24, Math.min(topY, proj.head.y - 48 * proj.scale));
-    ctx.fillStyle = "#FFFFFF";
-    ctx.strokeStyle = "#0F1B38";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.roundRect(bx - tw / 2, by - 12, tw, 24, 12);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#0F1B38";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(cat.meowBubble, bx, by);
+
+    if (isMicroSymbol) {
+      // 極簡無雜訊微符號徽章（♡ / ✦ / ♪ / ! / ?）取代囉嗦長句氣泡
+      const r = 11.5;
+      const bx = Math.max(r + 8, Math.min(cat.w - r - 8, topX));
+      const by = Math.max(r + 8, Math.min(topY, proj.head.y - 44 * proj.scale));
+      const isHeart = label.includes("♡") || label.includes("♥");
+      const isAlert = label.includes("!");
+      const isStar = label.includes("✦");
+      ctx.fillStyle = isHeart ? "rgba(255, 242, 246, 0.94)" : isAlert ? "rgba(255, 242, 240, 0.96)" : "rgba(255, 253, 248, 0.94)";
+      ctx.strokeStyle = isHeart ? "rgba(232, 92, 130, 0.48)" : isAlert ? "rgba(217, 45, 32, 0.56)" : "rgba(31, 29, 36, 0.24)";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isHeart ? "#E04F76" : isAlert ? "#D92D20" : isStar ? "#D98A1C" : "#1F1D24";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx, by + 0.5);
+    } else {
+      const tw = ctx.measureText(label).width + 16;
+      const bx = Math.max(tw * 0.5 + 8, Math.min(cat.w - tw * 0.5 - 8, topX));
+      const by = Math.max(24, Math.min(topY, proj.head.y - 46 * proj.scale));
+      ctx.fillStyle = "rgba(255, 253, 248, 0.95)";
+      ctx.strokeStyle = "rgba(31, 29, 36, 0.26)";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(bx - tw / 2, by - 11, tw, 22, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#1F1D24";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx, by + 0.5);
+    }
     ctx.restore();
   } else if (cat.clip === "sleep") {
     const fy = (cat.time * 13) % 18;

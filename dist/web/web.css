@@ -120,9 +120,9 @@
 /* 即時試玩控制列 */
 .web-quickbar {
   display: grid;
-  grid-template-columns: 1.45fr 1fr 1.1fr;
+  grid-template-columns: 1.15fr 0.72fr 1.65fr;
   gap: 18px;
-  margin-top: 18px;
+  margin-top: 16px;
   align-items: end;
 }
 
@@ -206,29 +206,41 @@
 
 .web-toy-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
 }
 
 .web-toy-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   height: 36px;
+  padding: 0 6px;
   border-radius: 9px;
   border: 1px solid var(--st-line, rgba(31, 29, 36, 0.09));
   background: var(--st-subtle, #F3EFE8);
   color: var(--st-ink, #1F1D24);
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .web-toy-btn:hover {
   background: var(--st-subtle-hover, #EAE3D8);
+}
+
+.web-toy-btn--paw {
+  background: #FFF6F7;
+  border-color: rgba(224, 92, 128, 0.24);
+}
+
+.web-toy-btn--paw:hover {
+  background: #FFEAEE;
+  border-color: rgba(224, 92, 128, 0.4);
 }
 
 /* 內嵌工作室區塊 */

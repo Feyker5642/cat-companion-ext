@@ -14,7 +14,7 @@
         </div>
         <div class="pop-identity">
           <h1 id="pop-cat-name" class="pop-name">傑利</h1>
-          <p id="pop-status-text" class="pop-status">陪伴中 · Alt+Shift+C 快切</p>
+          <p id="pop-status-text" class="pop-status">陪伴中 · Alt+Shift+C</p>
         </div>
         <button
           id="pop-enabled-toggle"
@@ -64,17 +64,18 @@
         </div>
       </section>
 
-      <section class="pop-section" aria-label="頁面互動玩具與右鍵選單">
+      <section class="pop-section" aria-label="互動與右鍵選單">
         <div class="pop-label-row">
-          <span class="pop-label">丟玩具到目前分頁</span>
+          <span class="pop-label">互動</span>
           <span id="pop-toy-feedback" class="pop-muted"></span>
         </div>
+        <div id="pop-tactile-row" class="pop-tactile-row"></div>
         <div id="pop-toy-row" class="pop-toy-row"></div>
         <div class="pop-label-row pop-label-row--ctx">
-          <span class="pop-label">右鍵互動選單</span>
-          <span id="pop-ctx-hint" class="pop-muted">不搶工作右鍵</span>
+          <span class="pop-label">右鍵選單</span>
+          <span id="pop-ctx-hint" class="pop-muted">保留原生</span>
         </div>
-        <div class="pop-seg pop-seg--ctx" role="group" aria-label="右鍵伸爪選單觸發模式">
+        <div class="pop-seg pop-seg--ctx" role="group" aria-label="右鍵選單模式">
           <button type="button" class="pop-seg-btn" data-ctx-mode="cat_or_alt">點貓 / Alt+右鍵</button>
           <button type="button" class="pop-seg-btn" data-ctx-mode="page">全網頁右鍵</button>
         </div>
@@ -83,19 +84,19 @@
       <section class="pop-section pop-cta-sec">
         <button id="pop-open-studio" type="button" class="pop-primary-btn">
           <span id="pop-studio-ico" class="pop-btn-ico"></span>
-          <span>打開專業塗裝工作室</span>
+          <span>塗裝工作室</span>
         </button>
       </section>
 
       <details class="pop-details">
         <summary class="pop-summary">
-          <span>視訊會議自動隱身設定</span>
+          <span>會議自動隱身</span>
           <span id="pop-meeting-state" class="pop-muted">已開啟</span>
         </summary>
         <div class="pop-details-body">
           <label class="pop-check-row">
             <input id="pop-autohide-check" type="checkbox" checked />
-            <span>開啟 Meet / Teams / Zoom / Webex 時自動躲藏</span>
+            <span>Meet / Teams / Zoom / Webex 自動隱藏</span>
           </label>
           <div id="pop-default-domains" class="pop-domain-chips"></div>
           <form id="pop-domain-form" class="pop-domain-form">

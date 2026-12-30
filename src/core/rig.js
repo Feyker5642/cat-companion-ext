@@ -72,6 +72,7 @@ export function createCatState(width = 720, height = 430, options = {}) {
     tokenChip: null,
     pendingGuardTarget: null,
     menuTarget: null,
+    pawSync: null,
     particles: [],
     dustTimer: 0,
     meowBubble: "",
@@ -179,8 +180,8 @@ export function interactBoxAt(cat, x, y) {
       cat.inBox = false;
       cat.box = null;
       triggerAction(cat, "startled");
-      cat.meowBubble = "被發現了！";
-      cat.meowTimer = 1.3;
+      cat.meowBubble = "!";
+      cat.meowTimer = 0.85;
       spawnParticles(cat, b.x, b.y - b.h, "#FFF038", 8, "star");
       return true;
     }
@@ -206,23 +207,106 @@ export function triggerAction(cat, action, payload = null) {
     cat.box = null;
   }
 
+  if (action === "pawSyncStart" && payload) {
+    cat.menuTarget = null;
+    cat.butterfly = null;
+    cat.box = null;
+    cat.inBox = false;
+    cat.lockTimer = 0;
+    const standX = clamp(payload.standX ?? cat.x, 58, cat.w - 58);
+    const standY = clamp(payload.standY ?? cat.y, 108, cat.h - 24);
+    cat.pawSync = {
+      active: true,
+      standX,
+      standY,
+      stageX: payload.stageX ?? standX + 120,
+      stageY: payload.stageY ?? standY - 40,
+      cursorX: payload.stageX ?? standX + 120,
+      cursorY: payload.stageY ?? standY - 40,
+      mood: "idle",
+      pressure: 0,
+      bloomAmount: 0,
+      clawActive: false,
+      heartTimer: 0.25,
+      prevMood: "idle",
+    };
+    cat.clip = Math.hypot(standX - cat.x, standY - cat.y) > 22 ? "run" : "sit";
+    cat.meowBubble = "";
+    cat.meowTimer = 0;
+    return;
+  }
+
+  if (action === "pawSyncUpdate" && payload && cat.pawSync?.active) {
+    const ps = cat.pawSync;
+    const prevMood = ps.mood;
+    ps.mood = payload.mood || "idle";
+    ps.pressure = clamp(Number(payload.pressure) || 0, 0, 1);
+    ps.bloomAmount = clamp(Number(payload.bloomAmount) || 0, 0, 1.2);
+    ps.clawActive = Boolean(payload.clawActive);
+    if (Number.isFinite(payload.screenCursorX)) ps.cursorX = payload.screenCursorX;
+    if (Number.isFinite(payload.screenCursorY)) ps.cursorY = payload.screenCursorY;
+
+    if (ps.mood === "claw" && prevMood !== "claw") {
+      // 亮爪抗議瞬間：輕甩頭微抖＋極小 ! 符號，零囉嗦長句！
+      impulseSquash(cat, -2.6, 3.0);
+      cat.meowBubble = "!";
+      cat.meowTimer = 0.9;
+    } else if (ps.mood === "bloom" && prevMood !== "bloom") {
+      impulseSquash(cat, 2.2, -2.0);
+      spawnParticles(cat, cat.x, cat.y - 68, "#FF7096", 5, "heart");
+      cat.meowBubble = "♡";
+      cat.meowTimer = 1.0;
+    } else if (ps.mood === "squish" && prevMood !== "squish") {
+      impulseSquash(cat, 1.5, -1.4);
+      cat.meowBubble = "♡";
+      cat.meowTimer = 1.05;
+      spawnParticles(cat, cat.x, cat.y - 68, "#FF7EA4", 3, "heart");
+    } else if (ps.mood !== "claw" && prevMood === "claw") {
+      cat.meowTimer = 0;
+    }
+    return;
+  }
+
+  if (action === "pawSyncEnd") {
+    cat.pawSync = null;
+    cat.lockTimer = 0;
+    cat.clip = "idle";
+    cat.meowTimer = 0;
+    return;
+  }
+
+  if (action === "highFive") {
+    cat.pawSync = null;
+    cat.menuTarget = null;
+    cat.clip = "bothPaws";
+    cat.clipTime = 0;
+    cat.lockTimer = 0.68;
+    cat.extraAirY = 26;
+    cat.targetYaw = Math.PI * 0.5;
+    impulseSquash(cat, -2.6, 3.8);
+    cat.meowBubble = "✦";
+    cat.meowTimer = 0.8;
+    spawnParticles(cat, cat.x, cat.y - 54, "#FFF038", 6, "star");
+    return;
+  }
+
   if (action === "menuPeek" && payload) {
     const tx = clamp(payload.x, 58, cat.w - 58);
     const ty = clamp(payload.y, 96, cat.h - 24);
     const dist = Math.hypot(tx - cat.x, ty - cat.y);
-    cat.menuTarget = { x: tx, y: ty, menuX: payload.menuX ?? tx, menuY: payload.menuY ?? ty, label: payload.label || "選哪個？✦" };
+    cat.menuTarget = { x: tx, y: ty, menuX: payload.menuX ?? tx, menuY: payload.menuY ?? ty, label: payload.label || "✦" };
     if (dist <= 28) {
       cat.targetYaw = Math.atan2(cat.menuTarget.menuY - (cat.y - 26), cat.menuTarget.menuX - cat.x);
       cat.clip = cat.menuTarget.menuX >= cat.x ? "rightPaw" : "leftPaw";
       cat.lockTimer = 0.58;
       cat.meowBubble = cat.menuTarget.label;
-      cat.meowTimer = 1.35;
+      cat.meowTimer = 0.95;
       spawnParticles(cat, (cat.x + cat.menuTarget.menuX) * 0.5, cat.y - 34, "#FFF038", 5, "star");
     } else {
       cat.lockTimer = 0;
       cat.clip = "run";
       cat.meowBubble = cat.menuTarget.label;
-      cat.meowTimer = 1.35;
+      cat.meowTimer = 0.95;
     }
     return;
   }
@@ -262,8 +346,8 @@ export function triggerAction(cat, action, payload = null) {
     };
     cat.lockTimer = 0;
     cat.clip = "run";
-    cat.meowBubble = "有星塵蝴蝶！";
-    cat.meowTimer = 1.4;
+    cat.meowBubble = "✦";
+    cat.meowTimer = 0.85;
     spawnParticles(cat, cx + 70, cy - 18, "#FFF038", 6, "star");
     return;
   }
@@ -273,8 +357,8 @@ export function triggerAction(cat, action, payload = null) {
       cat.inBox = false;
       cat.box = null;
       triggerAction(cat, "startled");
-      cat.meowBubble = "跳出來囉！";
-      cat.meowTimer = 1.25;
+      cat.meowBubble = "!";
+      cat.meowTimer = 0.85;
       return;
     }
     cat.butterfly = null;
@@ -303,8 +387,8 @@ export function triggerAction(cat, action, payload = null) {
     cat.inBox = false;
     cat.lockTimer = 0;
     cat.clip = "walk";
-    cat.meowBubble = "是紙箱！！";
-    cat.meowTimer = 1.25;
+    cat.meowBubble = "✦";
+    cat.meowTimer = 0.85;
     return;
   }
 
@@ -329,8 +413,8 @@ export function triggerAction(cat, action, payload = null) {
   if (action === "volume") {
     cat.clip = "meow";
     cat.lockTimer = 0.85;
-    cat.meowBubble = payload?.text || "喵～♪";
-    cat.meowTimer = 1.1;
+    cat.meowBubble = payload?.text || "♪";
+    cat.meowTimer = 0.9;
     cat.targetYaw = Math.PI * 0.42;
     impulseSquash(cat, -2.2, 2.8);
     spawnParticles(cat, cat.x, cat.y - 76, "#FFF038", 5, "star");
@@ -347,8 +431,8 @@ export function triggerAction(cat, action, payload = null) {
     cat.lockTimer = 0.44;
     cat.extraAirY = 0;
     cat.targetYaw = Math.atan2(ty - cat.y, tx - cat.x);
-    cat.meowBubble = "抓到金鑰！";
-    cat.meowTimer = 1.4;
+    cat.meowBubble = "!";
+    cat.meowTimer = 1.0;
     impulseSquash(cat, -4.6, 5.2);
     spawnParticles(cat, cat.x, cat.y - 76, "#D92D20", 10);
     return;
@@ -371,25 +455,25 @@ export function triggerAction(cat, action, payload = null) {
     }
     if (mapped === "inspect") {
       cat.targetYaw = 0.68;
-      cat.meowBubble = "仔細觀察中…";
-      cat.meowTimer = 1.6;
+      cat.meowBubble = "?";
+      cat.meowTimer = 1.0;
       spawnParticles(cat, cat.x + 12, cat.y - 76, "#0B4DFF", 6, "star");
     } else if (mapped === "purrTurn") {
-      cat.meowBubble = "呼嚕呼嚕 ♡";
-      cat.meowTimer = 1.5;
+      cat.meowBubble = "♡";
+      cat.meowTimer = 1.0;
       spawnParticles(cat, cat.x, cat.y - 68, "#FF7096", 6, "heart");
     } else if (mapped === "loaf") {
       cat.targetYaw = 0.48;
-      cat.meowBubble = "烤吐司模式…";
-      cat.meowTimer = 1.25;
+      cat.meowBubble = "";
+      cat.meowTimer = 0;
     } else if (mapped === "wash") {
       cat.targetYaw = 0.6;
     } else if (mapped === "yawn") {
       cat.targetYaw = 0.52;
     } else if (mapped === "stare") {
       cat.targetYaw = 0.72;
-      cat.meowBubble = "……？";
-      cat.meowTimer = 1.2;
+      cat.meowBubble = "?";
+      cat.meowTimer = 0.9;
     } else if (mapped === "startled") {
       impulseSquash(cat, -3.2, 4.4);
       spawnParticles(cat, cat.x, cat.y - 68, "#FFF038", 7, "star");
@@ -397,8 +481,8 @@ export function triggerAction(cat, action, payload = null) {
       impulseSquash(cat, 2.8, -2.4);
       spawnParticles(cat, cat.x + Math.cos(cat.yaw) * 34, cat.y - 30, "#FFF038", 6);
     } else if (mapped === "spinFall") {
-      cat.meowBubble = "轉暈啦…";
-      cat.meowTimer = 1.5;
+      cat.meowBubble = "~";
+      cat.meowTimer = 1.0;
       impulseSquash(cat, -3.5, 3.2);
     }
   }
@@ -500,15 +584,15 @@ export function stepCat(cat, rawDt) {
 
   cat.pointer.shakeEnergy = Math.max(0, cat.pointer.shakeEnergy - dt * 2.2);
   cat.pointer.petScore = Math.max(0, cat.pointer.petScore - dt * 0.7);
-  if (cat.moodMode !== "quiet" && cat.pointer.shakeEnergy >= 5.2 && !["alarm", "pounce", "chomp", "spinFall"].includes(cat.clip)) {
+  if (cat.moodMode !== "quiet" && cat.pointer.shakeEnergy >= 5.2 && !cat.pawSync?.active && !["alarm", "pounce", "chomp", "spinFall"].includes(cat.clip)) {
     cat.pointer.shakeEnergy = 0;
     triggerAction(cat, "spinFall");
     events.push("dizzy");
-  } else if (cat.pointer.petScore >= 1.5 && ["idle", "sit", "walk", "loaf", "sleep", "stare"].includes(cat.clip)) {
+  } else if (cat.pointer.petScore >= 1.5 && !cat.pawSync?.active && ["idle", "sit", "walk", "loaf", "sleep", "stare"].includes(cat.clip)) {
     cat.pointer.petScore = 0;
     if (cat.inBox) {
-      cat.meowBubble = "呼嚕呼嚕 ♡";
-      cat.meowTimer = 1.5;
+      cat.meowBubble = "♡";
+      cat.meowTimer = 1.0;
       spawnParticles(cat, cat.x, cat.y - 60, "#FF7096", 6, "heart");
     } else {
       triggerAction(cat, "purrTurn");
@@ -629,10 +713,66 @@ export function stepCat(cat, rawDt) {
         b.svx += 4.2;
         b.svy -= 4.8;
         impulseSquash(cat, 2.6, -2.2);
-        cat.meowBubble = "箱子剛剛好！✦";
-        cat.meowTimer = 1.6;
+        cat.meowBubble = "✦";
+        cat.meowTimer = 0.9;
         spawnParticles(cat, b.x, b.targetY - b.h * 0.95, "#FFF038", 6, "star");
         events.push("box-enter");
+      }
+    }
+  } else if (cat.pawSync?.active) {
+    // 肉掌舞台開啟時：活貓飛奔到舞台旁側坐定面向肉掌，即時同步 5 階段表情與呼嚕微震！
+    const ps = cat.pawSync;
+    const dx = ps.standX - cat.x;
+    const dy = ps.standY - cat.y;
+    const dist = Math.hypot(dx, dy);
+    cat.extraAirY = lerp(cat.extraAirY, 0, clamp(dt * 14, 0, 1));
+    if (dist > 14) {
+      const spd = 560;
+      cat.vx = lerp(cat.vx, (dx / dist) * spd, clamp(dt * 16, 0, 1));
+      cat.vy = lerp(cat.vy, (dy / dist) * spd, clamp(dt * 16, 0, 1));
+      cat.x = clamp(cat.x + cat.vx * dt, 56, cat.w - 56);
+      cat.y = clamp(cat.y + cat.vy * dt, 102, cat.h - 24);
+      cat.targetYaw = Math.atan2(dy, dx);
+      cat.clip = "run";
+    } else {
+      cat.vx *= Math.pow(0.02, dt);
+      cat.vy *= Math.pow(0.02, dt);
+      // 朝向肉掌舞台並維持清楚 3/4 正側臉（讓臉紅、瞇眼與抗議斜眼清晰可見）
+      const sideSign = ps.stageX >= cat.x ? 1 : -1;
+      const baseFaceYaw = sideSign > 0 ? Math.PI * 0.34 : Math.PI * 0.66;
+      if (ps.mood === "claw") {
+        // 亮爪時快速小幅度甩頭微抖＋斜眼抗議
+        cat.targetYaw = baseFaceYaw + Math.sin(cat.time * 42) * 0.14;
+        cat.clip = "sit";
+      } else if (ps.mood === "bloom") {
+        cat.targetYaw = baseFaceYaw + Math.sin(cat.time * 6.5) * 0.1;
+        cat.clip = "sit";
+        cat.extraAirY = Math.abs(Math.sin(cat.time * 5.2)) * 2.4;
+        ps.heartTimer -= dt;
+        if (ps.heartTimer <= 0) {
+          ps.heartTimer = 0.42;
+          spawnParticles(cat, cat.x + sideSign * 8, cat.y - 64, "#FF7EA4", 1, "heart");
+        }
+      } else if (ps.mood === "squish") {
+        cat.targetYaw = baseFaceYaw + Math.sin(cat.time * 24) * 0.025 * ps.pressure;
+        cat.clip = "sit";
+        // 輕微呼嚕呼吸微震＋持續淡粉愛心與極簡 ♡
+        cat.sx = 1 + Math.sin(cat.time * 28) * 0.02 * ps.pressure;
+        cat.sy = 1 - Math.sin(cat.time * 28) * 0.018 * ps.pressure;
+        if (cat.meowTimer < 0.2) {
+          cat.meowBubble = "♡";
+          cat.meowTimer = 0.9;
+        }
+        ps.heartTimer -= dt;
+        if (ps.heartTimer <= 0) {
+          ps.heartTimer = 0.45;
+          spawnParticles(cat, cat.x + sideSign * 6, cat.y - 66, "#FF7CA4", 2, "heart");
+        }
+      } else {
+        // hover / idle：專注看著肉掌與游標方向
+        const lookBias = clamp((ps.cursorX - ps.stageX) / 220, -0.14, 0.14);
+        cat.targetYaw = baseFaceYaw - lookBias * 0.4;
+        cat.clip = "idle";
       }
     }
   } else if (cat.inBox && cat.box && cat.box.phase === "inside") {
@@ -723,7 +863,7 @@ export function stepCat(cat, rawDt) {
           cat.clipTime = 0;
           cat.lockTimer = 0.62;
           cat.meowBubble = mt.label;
-          cat.meowTimer = 1.3;
+          cat.meowTimer = 0.9;
           spawnParticles(cat, (cat.x + mt.menuX) * 0.5, cat.y - 34, "#FFF038", 5, "star");
           cat.menuTarget = null;
           events.push("menu-poke");
@@ -866,9 +1006,26 @@ export function projectPose(
   squashY = 1,
   extraAirY = 0,
   bodyType = "standard",
+  pawSync = null,
 ) {
   const safeBodyType = bodyType === "munchkin" ? "munchkin" : "standard";
-  const pose = applyBodyTypeToPose(evaluateClip(clipId, u), safeBodyType);
+  // 肉掌互動同步微表情：長按亮爪時雙耳微向後壓平＋微炸毛；懸停時雙耳微豎；呼嚕開花時尾尖輕擺
+  const poseRaw = evaluateClip(clipId, u);
+  const pose = applyBodyTypeToPose(poseRaw, safeBodyType);
+  if (pawSync?.active) {
+    if (pawSync.mood === "claw") {
+      pose.earL = { x: pose.earL.x - 1.6, y: pose.earL.y + 5.8, z: pose.earL.z - 5.2 };
+      pose.earR = { x: pose.earR.x - 1.6, y: pose.earR.y + 5.8, z: pose.earR.z + 5.2 };
+      pose.tailPuff = Math.max(pose.tailPuff || 0, 0.58);
+    } else if (pawSync.mood === "hover") {
+      pose.earL = { x: pose.earL.x + 0.8, y: pose.earL.y - 1.2, z: pose.earL.z };
+      pose.earR = { x: pose.earR.x + 0.8, y: pose.earR.y - 1.2, z: pose.earR.z };
+    } else if (pawSync.mood === "squish" || pawSync.mood === "bloom") {
+      const wag = Math.sin(u * Math.PI * 4) * (pawSync.mood === "bloom" ? 5.2 : 2.6);
+      pose.tail[3] = { ...pose.tail[3], z: pose.tail[3].z + wag * 0.6 };
+      pose.tail[4] = { ...pose.tail[4], z: pose.tail[4].z + wag };
+    }
+  }
   const yaw = yawRad + (pose.yawSpin || 0);
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);

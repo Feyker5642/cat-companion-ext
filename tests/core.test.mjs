@@ -59,6 +59,23 @@ import {
   shouldAutoHideForHost,
   shouldTriggerContextMenu,
 } from "../src/core/companionRuntime.js";
+import {
+  CLAW_OUT_SEC,
+  CLAW_WARN_SEC,
+  computePadMetrics,
+  createPawPhysicsState,
+  getPawPalette,
+  pointerDownPaw,
+  pointerMovePaw,
+  pointerUpPaw,
+  stepPawPhysics,
+} from "../src/core/pawPad.js";
+import { createPawAudioEngine } from "../src/core/pawAudio.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __testDir = path.dirname(fileURLToPath(import.meta.url));
 
 let passed = 0;
 let failed = 0;
@@ -661,6 +678,183 @@ test("右鍵伸爪選單觸發規則：擴充預設點貓或 Alt+右鍵絕不搶
   overlay.setContextMenuMode("page");
   assert.equal(overlay.getStatus().contextMenuMode, "page");
   assert.equal(overlay.getStatus().menuOpen, false);
+});
+
+console.log("\n=== [7] v1.3.0 真環繞 3D 圍巾、高肉感軟 Q 貓肉掌物理、活貓同步與去冗字檢核 ===");
+
+test("真環繞 3D 圍巾：具備前後雙層弧段、0° 正側面緊貼胸頸絕無橫凸、360° 座標有限且不遮口鼻", () => {
+  for (const bodyType of BODY_TYPES) {
+    for (const deg of [90, 45, 0, -45, -90, 180]) {
+      const yaw = (deg * Math.PI) / 180;
+      const proj = projectPose("idle", 0.18, yaw, 200, 220, 1.8, 1, 1, 0, bodyType);
+      const m = computeAccessoryMetrics(proj, { earStyle: "classic", material: "short_fur" });
+      assert.ok(m.scarfBackPointCount >= 12 && m.scarfFrontPointCount >= 12, `${bodyType}@${deg}° 應含前後雙層環繞曲線`);
+      assert.equal(m.scarfWrapsBehindNeck, true, `${bodyType}@${deg}° 圍巾必須真正前後環繞頸部`);
+      if (deg === 0) {
+        assert.ok(
+          m.scarfFrontProtrusionFromChest <= 2.2 * proj.scale,
+          `${bodyType}@0° 側面圍巾不可橫向凸出胸前 (>2.2*s)，實得 ${(m.scarfFrontProtrusionFromChest / proj.scale).toFixed(2)}*s`,
+        );
+      }
+    }
+  }
+});
+
+test("軟 Q 貓肉掌 8 花色真實肉球色盤（含三花／賓士花豆、黑貓摩卡與自訂 2D 塗裝繼承）", () => {
+  const whitePal = getPawPalette({ coat: "cream_white" });
+  assert.equal(whitePal.kind, "sakura_pink");
+
+  const bluePal = getPawPalette({ coat: "jerry_blue" });
+  assert.equal(bluePal.kind, "smoky_mauve");
+
+  const calicoPal = getPawPalette({ coat: "calico" });
+  assert.equal(calicoPal.kind, "calico_mixed");
+  assert.notEqual(calicoPal.toes[0].mid, calicoPal.toes[1].mid, "三花貓應具粉黑混色花豆");
+  assert.ok(calicoPal.palmBlotch, "三花貓大掌墊應有不對稱雙色花斑");
+
+  const tuxPal = getPawPalette({ coat: "tuxedo" });
+  assert.equal(tuxPal.kind, "tuxedo_mixed");
+  assert.notEqual(tuxPal.toes[0].mid, tuxPal.toes[1].mid, "賓士貓應具粉黑混色花豆");
+
+  const blackPal = getPawPalette({ coat: "cosmic_black" });
+  assert.equal(blackPal.kind, "mocha_plum");
+
+  // 自訂 2D 塗裝應繼承塗裝毛色
+  const paintedDoc = new PaintDocument({ coatId: "cream_white" });
+  paintedDoc.bucketFill("front", 128, 168, "#4C8BF5", { mode: "region" });
+  const paintedPal = getPawPalette({ coat: "cream_white", paintEnabled: true }, paintedDoc);
+  assert.notEqual(paintedPal.furBase, "#FFFDF7", "啟用自訂 2D 塗裝時肉掌毛色應繼承塗裝底色");
+});
+
+test("軟 Q 肉球多點變形物理：16+4×12 控制點、按壓體積守恆側邊鼓脹＋連動推擠＋拖曳揉捏＋果凍回彈", () => {
+  const st = createPawPhysicsState();
+  assert.equal(st.palm.points.length, 16, "大掌墊須為 16 控制點可變形曲線");
+  assert.equal(st.toes.length, 4);
+  for (const toe of st.toes) {
+    assert.equal(toe.points.length, 12, "每顆趾豆須為 12 控制點可變形曲線");
+  }
+
+  const restPalm = computePadMetrics(st.palm);
+  const restToe1 = computePadMetrics(st.toes[1]);
+
+  // 按壓大掌墊偏右上邊緣並拖曳揉捏
+  const downEvents = pointerDownPaw(st, st.palm.cx + 22, st.palm.cy - 10);
+  assert.ok(downEvents.includes("squish"));
+  for (let i = 0; i < 20; i += 1) {
+    if (i > 4 && i < 12) pointerMovePaw(st, st.palm.cx + 22 + (i - 4) * 2.2, st.palm.cy - 10 + (i - 4) * 1.1, 0.016);
+    stepPawPhysics(st, 0.016);
+  }
+  const squishedPalm = computePadMetrics(st.palm);
+  const coupledToe1 = computePadMetrics(st.toes[1]);
+
+  assert.ok(squishedPalm.widthRatio > 1.07, `按壓應產生體積守恆側邊鼓脹 (>1.07x)，實得 ${squishedPalm.widthRatio.toFixed(3)}x`);
+  assert.ok(squishedPalm.maxOutwardDisp > 4.5, `外膨位移應 > 4.5px，實得 ${squishedPalm.maxOutwardDisp.toFixed(2)}`);
+  assert.ok(Math.hypot(squishedPalm.offsetX, squishedPalm.offsetY) > 1.5, "拖曳揉捏應產生黏滯剪力位移");
+  assert.ok(coupledToe1.widthRatio > restToe1.widthRatio + 0.015, "按壓大掌墊應連動向外推脹周圍趾豆");
+
+  // 鬆手瞬間應出現欠阻尼果凍回彈震盪（反向超調）
+  const upEvents = pointerUpPaw(st);
+  assert.ok(upEvents.includes("release"));
+  let sawNegativeUndershoot = false;
+  for (let i = 0; i < 36; i += 1) {
+    stepPawPhysics(st, 0.016);
+    const m = computePadMetrics(st.palm);
+    if (m.widthRatio < restPalm.widthRatio - 0.005) sawNegativeUndershoot = true;
+  }
+  assert.equal(sawNegativeUndershoot, true, "鬆手應觸發欠阻尼果凍 Q 彈回震");
+});
+
+test("軟 Q 肉掌進階手感：輕掃趾豆觸發肉球開花（±18° 外張）、長按 >1.35s 先微顫警告後亮圓頭小指甲且鬆手立即收爪", () => {
+  const st = createPawPhysicsState();
+  const baseToe0Angle = st.toes[0].angle;
+  const baseToe3Angle = st.toes[3].angle;
+
+  // 連續輕掃 4 顆趾豆 → 觸發肉球開花（Spready Toes）
+  let bloomTriggered = false;
+  for (const toe of st.toes) {
+    const evs = pointerMovePaw(st, toe.cx, toe.cy, 0.016);
+    if (evs.includes("bloom")) bloomTriggered = true;
+    stepPawPhysics(st, 0.016);
+  }
+  assert.equal(bloomTriggered, true, "輕掃 4 趾應觸發肉球開花");
+  for (let i = 0; i < 24; i += 1) stepPawPhysics(st, 0.016);
+  assert.ok(st.bloomAmount > 0.75, `開花強度應 > 0.75，實得 ${st.bloomAmount.toFixed(2)}`);
+  assert.ok(st.toes[0].angle < baseToe0Angle - 0.2, "左外趾應向外扇形展開");
+  assert.ok(st.toes[3].angle > baseToe3Angle + 0.2, "右外趾應向外扇形展開");
+
+  // 單顆死按：1.18s 應處於 220ms 微顫警告（尚未出爪），1.45s 應亮出圓頭小指甲，鬆手後快速收爪
+  const st2 = createPawPhysicsState();
+  pointerDownPaw(st2, st2.toes[1].cx, st2.toes[1].cy);
+  let sawWarn = false;
+  let sawClawOut = false;
+  const stepsToWarn = Math.ceil((CLAW_WARN_SEC + 0.08) / 0.016);
+  for (let i = 0; i < stepsToWarn; i += 1) {
+    const { events } = stepPawPhysics(st2, 0.016);
+    if (events.includes("claw_warn")) sawWarn = true;
+  }
+  assert.equal(sawWarn, true, "長按 >1.13s 應觸發微顫警告");
+  assert.equal(st2.clawActive, false, "警告期間（<1.35s）尚未彈爪");
+
+  const stepsToClaw = Math.ceil((CLAW_OUT_SEC - CLAW_WARN_SEC + 0.22) / 0.016);
+  for (let i = 0; i < stepsToClaw; i += 1) {
+    const { events } = stepPawPhysics(st2, 0.016);
+    if (events.includes("claw_out")) sawClawOut = true;
+  }
+  assert.equal(sawClawOut, true, "長按 >1.35s 應觸發亮爪");
+  assert.equal(st2.clawActive, true);
+  assert.ok(st2.clawExtend > 0.65, `亮爪伸展度應 > 0.65，實得 ${st2.clawExtend.toFixed(2)}`);
+
+  const releaseEvs = pointerUpPaw(st2);
+  assert.ok(releaseEvs.includes("claw_in"));
+  for (let i = 0; i < 24; i += 1) stepPawPhysics(st2, 0.016);
+  assert.ok(st2.clawExtend < 0.05, "鬆手後小指甲應立刻收回毛縫");
+
+  // 預設靜音純 Web Audio 引擎於無 DOM 環境安全無誤
+  const audio = createPawAudioEngine();
+  assert.equal(audio.isMuted(), true);
+  audio.playSquish(0.8);
+  audio.playBloom();
+  audio.playClawOut();
+  audio.destroy();
+});
+
+test("活貓肉掌同步狀態機與全面去冗字檢核（0 囉嗦罐頭句、0「辛苦了」）", () => {
+  const cat = createCatState(1280, 720, { bodyType: "munchkin", withYarn: false });
+  triggerAction(cat, "pawSyncStart", { standX: 760, standY: 560, stageX: 980, stageY: 500 });
+  for (let i = 0; i < 60; i += 1) stepCat(cat, 0.02);
+  assert.ok(Math.hypot(cat.x - 760, cat.y - 560) < 24, "活貓應快速跑到肉掌舞台旁側站定");
+
+  triggerAction(cat, "pawSyncUpdate", { mood: "squish", pressure: 0.9, screenCursorX: 960, screenCursorY: 510 });
+  stepCat(cat, 0.02);
+  assert.equal(cat.pawSync.mood, "squish");
+
+  triggerAction(cat, "pawSyncUpdate", { mood: "claw", pressure: 1, clawActive: true, screenCursorX: 960, screenCursorY: 480 });
+  stepCat(cat, 0.02);
+  assert.equal(cat.meowBubble, "!", "亮爪抗議應使用極簡 ! 符號，禁止囉嗦長句");
+
+  triggerAction(cat, "pawSyncEnd");
+  assert.equal(cat.pawSync, null);
+
+  triggerAction(cat, "highFive");
+  assert.equal(cat.clip, "bothPaws");
+  assert.equal(cat.meowBubble, "✦");
+
+  // 靜態檢核所有核心執行檔與頁面無禁用冗字
+  const forbiddenPhrases = ["辛苦了", "丟球球！快丟！", "不准偷捏", "烤吐司模式", "有發光蝴蝶", "變身短腿萌貓"];
+  const srcRoot = path.resolve(__testDir, "..", "src");
+  const checkFiles = [
+    path.join(srcRoot, "core", "rig.js"),
+    path.join(srcRoot, "core", "companionRuntime.js"),
+    path.join(srcRoot, "core", "pawPad.js"),
+    path.join(srcRoot, "extension", "popup.html"),
+    path.join(srcRoot, "web", "index.html"),
+  ];
+  for (const fp of checkFiles) {
+    const content = fs.readFileSync(fp, "utf8");
+    for (const bad of forbiddenPhrases) {
+      assert.equal(content.includes(bad), false, `${path.basename(fp)} 不應殘留冗字：${bad}`);
+    }
+  }
 });
 
 console.log(`\n結果：${passed} 通過，${failed} 失敗\n`);

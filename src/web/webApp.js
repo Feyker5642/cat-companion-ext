@@ -9,7 +9,9 @@ import { loadState, saveState, subscribeState } from "../shared/storageAdapter.j
 import { createIcon } from "../studio/icons.js";
 import { mountStudio } from "../studio/studioApp.js";
 
-const TOYS = [
+const INTERACTIONS = [
+  { id: "paw", label: "捏肉球", icon: "paw", highlight: true },
+  { id: "highfive", label: "擊掌", icon: "highfive", highlight: true },
   { id: "box", label: "紙箱", icon: "box" },
   { id: "butterfly", label: "蝴蝶", icon: "butterfly" },
   { id: "yarn", label: "毛線球", icon: "yarn" },
@@ -74,7 +76,7 @@ async function initWebShowcase() {
   let catVisible = true;
   const syncToggleBtn = (visible) => {
     catVisible = visible;
-    toggleCatBtn.textContent = visible ? "隱藏本頁活貓" : "叫回本頁活貓";
+    toggleCatBtn.textContent = visible ? "隱藏活貓" : "叫回活貓";
     toggleCatBtn.setAttribute("aria-pressed", String(visible));
   };
 
@@ -132,18 +134,26 @@ async function initWebShowcase() {
     });
   }
 
-  // 丟玩具試玩鈕
-  for (const toy of TOYS) {
+  // 互動按鈕（捏肉球／擊掌／紙箱／蝴蝶／毛線球）
+  for (const act of INTERACTIONS) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "web-toy-btn";
-    btn.append(createIcon(toy.icon, 15), document.createTextNode(toy.label));
-    btn.addEventListener("click", () => {
+    btn.className = act.highlight ? "web-toy-btn web-toy-btn--paw" : "web-toy-btn";
+    btn.dataset.webAction = act.id;
+    btn.append(createIcon(act.icon, 15), document.createTextNode(act.label));
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
       if (!catVisible) {
         overlay.setEnabled(true);
         syncToggleBtn(true);
       }
-      overlay.summonToy(toy.id);
+      if (act.id === "paw") {
+        overlay.openPawPad();
+      } else if (act.id === "highfive") {
+        overlay.triggerHighFive();
+      } else {
+        overlay.summonToy(act.id);
+      }
     });
     toyRow.appendChild(btn);
   }

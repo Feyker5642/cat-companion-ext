@@ -94,6 +94,10 @@ async function initContentOverlay() {
     if (!overlay.getStatus().active) return;
     if (cmd.kind === "pet") {
       overlay.pet();
+    } else if (cmd.kind === "paw") {
+      overlay.openPawPad();
+    } else if (cmd.kind === "highfive") {
+      overlay.triggerHighFive();
     } else if (cmd.kind === "box" || cmd.kind === "butterfly" || cmd.kind === "yarn") {
       overlay.summonToy(cmd.kind);
     }

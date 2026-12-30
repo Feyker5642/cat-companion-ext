@@ -16,6 +16,11 @@ import {
 } from "../shared/storageAdapter.js";
 import { createEyeStyleIcon, createIcon } from "../studio/icons.js";
 
+const TACTILE_ACTIONS = [
+  { id: "paw", label: "捏肉球", icon: "paw" },
+  { id: "highfive", label: "擊掌", icon: "highfive" },
+];
+
 const TOYS = [
   { id: "box", label: "紙箱", icon: "box" },
   { id: "butterfly", label: "蝴蝶", icon: "butterfly" },
@@ -37,6 +42,7 @@ async function initPopup() {
   const faceListEl = document.getElementById("pop-face-list");
   const slotsWrap = document.getElementById("pop-slots-wrap");
   const slotsListEl = document.getElementById("pop-slots-list");
+  const tactileRow = document.getElementById("pop-tactile-row");
   const toyRow = document.getElementById("pop-toy-row");
   const toyFeedback = document.getElementById("pop-toy-feedback");
   const ctxBtns = Array.from(document.querySelectorAll("[data-ctx-mode]"));
@@ -113,21 +119,35 @@ async function initPopup() {
     }
   }
 
-  // 建立 3 顆丟玩具按鈕
+  // 建立 2 顆觸感互動鈕（捏肉球／擊掌）與 3 顆玩具按鈕
   let toyTimer = null;
+  const triggerCmd = async (item) => {
+    await dispatchToyCommand(item.id);
+    toyFeedback.textContent = item.label;
+    if (toyTimer) clearTimeout(toyTimer);
+    toyTimer = setTimeout(() => {
+      toyFeedback.textContent = "";
+    }, 1400);
+  };
+
+  if (tactileRow) {
+    for (const act of TACTILE_ACTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pop-toy-btn pop-tactile-btn";
+      btn.dataset.action = act.id;
+      btn.append(createIcon(act.icon, 15), document.createTextNode(act.label));
+      btn.addEventListener("click", () => triggerCmd(act));
+      tactileRow.appendChild(btn);
+    }
+  }
+
   for (const toy of TOYS) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "pop-toy-btn";
     btn.append(createIcon(toy.icon, 15), document.createTextNode(toy.label));
-    btn.addEventListener("click", async () => {
-      await dispatchToyCommand(toy.id);
-      toyFeedback.textContent = `已派出${toy.label}`;
-      if (toyTimer) clearTimeout(toyTimer);
-      toyTimer = setTimeout(() => {
-        toyFeedback.textContent = "";
-      }, 1800);
-    });
+    btn.addEventListener("click", () => triggerCmd(toy));
     toyRow.appendChild(btn);
   }
 
@@ -207,7 +227,7 @@ async function initPopup() {
   function renderUi() {
     nameEl.textContent = state.appearance.name || "傑利";
     enabledToggle.setAttribute("aria-checked", String(state.enabled));
-    statusEl.textContent = state.enabled ? "陪伴中 · Alt+Shift+C 快切" : "已隱身 · Alt+Shift+C 喚回";
+    statusEl.textContent = state.enabled ? "陪伴中 · Alt+Shift+C" : "已隱身 · Alt+Shift+C";
 
     for (const btn of bodyBtns) {
       btn.classList.toggle("is-active", btn.dataset.body === state.appearance.bodyType);
@@ -219,7 +239,7 @@ async function initPopup() {
       btn.classList.toggle("is-active", btn.dataset.ctxMode === state.contextMenuMode);
     }
     if (ctxHintEl) {
-      ctxHintEl.textContent = state.contextMenuMode === "page" ? "Shift+右鍵原生" : "不搶工作右鍵";
+      ctxHintEl.textContent = state.contextMenuMode === "page" ? "Shift+右鍵原生" : "保留原生";
     }
 
     const pct = Math.round(state.scale * 100);
