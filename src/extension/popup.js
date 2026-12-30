@@ -2,7 +2,7 @@
 // 誰呼叫：popup.html（打包為無外部依賴 IIFE popup.js）。
 // 關鍵數值：免 tabs 權限，以 chrome.storage.local 同步設定與派送玩具指令。
 
-import { COATS, COAT_LIST } from "../core/coats.js";
+import { COATS, COAT_LIST, FACE_STYLE_LIST, FACE_STYLE_META } from "../core/coats.js";
 import { DEFAULT_HIDDEN_DOMAINS, extractHostname } from "../core/companionRuntime.js";
 import { PaintDocument } from "../core/paintSystem.js";
 import { projectPose } from "../core/rig.js";
@@ -14,7 +14,7 @@ import {
   saveState,
   subscribeState,
 } from "../shared/storageAdapter.js";
-import { createIcon } from "../studio/icons.js";
+import { createEyeStyleIcon, createIcon } from "../studio/icons.js";
 
 const TOYS = [
   { id: "box", label: "紙箱", icon: "box" },
@@ -33,6 +33,8 @@ async function initPopup() {
   const scaleVal = document.getElementById("pop-scale-val");
   const coatNameEl = document.getElementById("pop-coat-name");
   const coatListEl = document.getElementById("pop-coat-list");
+  const faceNameEl = document.getElementById("pop-face-name");
+  const faceListEl = document.getElementById("pop-face-list");
   const slotsWrap = document.getElementById("pop-slots-wrap");
   const slotsListEl = document.getElementById("pop-slots-list");
   const toyRow = document.getElementById("pop-toy-row");
@@ -86,6 +88,27 @@ async function initPopup() {
     });
     coatBtnMap.set(coat.id, btn);
     coatListEl.appendChild(btn);
+  }
+
+  // 建立 6 款眼型精巧視覺鈕
+  const faceBtnMap = new Map();
+  if (faceListEl) {
+    for (const item of FACE_STYLE_LIST) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pop-face-btn";
+      btn.title = `${item.name} — ${item.hint}`;
+      btn.setAttribute("aria-label", item.name);
+      btn.appendChild(createEyeStyleIcon(item.id, 28));
+      btn.addEventListener("click", async () => {
+        state = await saveState({
+          appearance: { ...state.appearance, faceStyle: item.id },
+        });
+        renderUi();
+      });
+      faceBtnMap.set(item.id, btn);
+      faceListEl.appendChild(btn);
+    }
   }
 
   // 建立 3 顆丟玩具按鈕
@@ -192,6 +215,12 @@ async function initPopup() {
     coatNameEl.textContent = activePaintDoc ? `${coatMeta.name}（自訂塗裝）` : coatMeta.name;
     for (const [id, btn] of coatBtnMap) {
       btn.classList.toggle("is-active", !state.activeSlotId && state.appearance.coat === id);
+    }
+
+    const faceMeta = FACE_STYLE_META[state.appearance.faceStyle] || FACE_STYLE_META.star;
+    if (faceNameEl) faceNameEl.textContent = faceMeta.name;
+    for (const [id, btn] of faceBtnMap) {
+      btn.classList.toggle("is-active", state.appearance.faceStyle === id);
     }
 
     // 自訂槽位快選（僅有存檔時顯示，平常保持畫面極簡）

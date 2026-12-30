@@ -1,6 +1,6 @@
-// 管什麼：工作室右欄 360° 互動活貓轉盤舞台（滑鼠拖曳水平旋轉 0°–360°、自動慢轉、8 方向快切、6 動作試演、貼紙 PNG 匯出）。
+// 管什麼：工作室右側大 360° 互動活貓轉盤舞台（滑鼠拖曳旋轉 0°–360°、角落慢轉鈕、5 動作試演、花色／槽位縮圖與 512×512 貼紙 PNG 匯出）。
 // 誰呼叫：studioApp.js。
-// 關鍵數值：VIEW_YAWS（四視圖預設正對角度）、BASE_STAGE_SCALE（1.62，聚焦展示毛紋與材質）。
+// 關鍵數值：VIEW_YAWS（四視圖預設正對角度）、自適應舞台縮放倍率（隨舞台高度自動放大聚焦毛絨與眼型細節）。
 
 import { CLIP_MAP, getClipCadence } from "../core/clips.js";
 import { createCatState, projectPose, resizeStage, stepCat, triggerAction } from "../core/rig.js";
@@ -48,7 +48,6 @@ function lerpAngle(a, b, t) {
 
 export function formatYawLabel(yawRad) {
   const deg = Math.round((((yawRad * 180) / Math.PI) % 360 + 360) % 360);
-  // 對應視覺方位（90°=正面、0°=右面、180°=左面、270°=背面）
   let dir = "斜角";
   if (deg >= 68 && deg <= 112) dir = "正面";
   else if (deg >= 248 && deg <= 292) dir = "背面";
@@ -67,7 +66,7 @@ export function createPreviewStage360(canvas, {
   onYawChange = null,
 } = {}) {
   const ctx = canvas.getContext("2d");
-  const cat = createCatState(360, 240, {
+  const cat = createCatState(360, 340, {
     bodyType: getAppearance().bodyType || "munchkin",
     moodMode: "lively",
     withYarn: false,
@@ -75,7 +74,7 @@ export function createPreviewStage360(canvas, {
   });
 
   let stageW = 360;
-  let stageH = 240;
+  let stageH = 340;
   let mode = "clip"; // "clip"（定點原地轉盤）或 "prop"（紙箱／蝴蝶互動演出）
   let activeAction = "idle";
   let targetYaw = Math.PI * 0.42;
@@ -90,8 +89,8 @@ export function createPreviewStage360(canvas, {
 
   const syncSize = () => {
     const rect = canvas.getBoundingClientRect();
-    const w = Math.max(240, Math.round(rect.width || 340));
-    const h = Math.max(210, Math.round(rect.height || 236));
+    const w = Math.max(240, Math.round(rect.width || 360));
+    const h = Math.max(220, Math.round(rect.height || 340));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);
@@ -117,26 +116,28 @@ export function createPreviewStage360(canvas, {
     cat.bodyType = appearance.bodyType;
 
     if (autoRotate && !dragging && mode === "clip") {
-      targetYaw = normalizeAngle(targetYaw + dt * 0.9);
+      targetYaw = normalizeAngle(targetYaw + dt * 0.85);
     }
 
     ctx.clearRect(0, 0, stageW, stageH);
 
-    // 柔和地面底座聚光（不搶色、幫淺色貓咪建立真實站地感）
+    // 溫潤地面底座聚光（幫淺色與長毛貓建立穩固站地感）
+    const baseY = stageH * 0.77;
     ctx.save();
-    ctx.translate(stageW * 0.5, stageH * 0.8);
+    ctx.translate(stageW * 0.5, baseY + 6);
     ctx.scale(1, 0.28);
-    const spot = ctx.createRadialGradient(0, 0, 12, 0, 0, 108);
-    spot.addColorStop(0, "rgba(31, 29, 36, 0.08)");
-    spot.addColorStop(0.7, "rgba(31, 29, 36, 0.03)");
+    const spotR = Math.min(136, stageW * 0.36);
+    const spot = ctx.createRadialGradient(0, 0, 14, 0, 0, spotR);
+    spot.addColorStop(0, "rgba(31, 29, 36, 0.085)");
+    spot.addColorStop(0.68, "rgba(31, 29, 36, 0.03)");
     spot.addColorStop(1, "rgba(31, 29, 36, 0)");
     ctx.fillStyle = spot;
     ctx.beginPath();
-    ctx.arc(0, 0, 108, 0, TAU);
+    ctx.arc(0, 0, spotR, 0, TAU);
     ctx.fill();
     ctx.restore();
 
-    const baseScale = 1.62;
+    const baseScale = Math.min(2.26, Math.max(1.62, Math.min(stageW, stageH) / 158));
 
     if (mode === "prop") {
       stepCat(cat, dt);
@@ -148,7 +149,7 @@ export function createPreviewStage360(canvas, {
         cat.yaw,
         cat.x,
         cat.y,
-        baseScale * 0.84,
+        baseScale * 0.76,
         cat.sx,
         cat.sy,
         cat.extraAirY,
@@ -171,12 +172,11 @@ export function createPreviewStage360(canvas, {
       drawCatBubbleAndParticles(ctx, cat, proj);
       currentYaw = cat.yaw;
     } else {
-      // 定點原地 360° 轉盤：以接地底座中心 (w*0.5, h*0.78) 穩定旋轉
       currentYaw = dragging ? targetYaw : lerpAngle(currentYaw, targetYaw, Math.min(1, dt * 11));
       cat.time += dt;
       cat.clipTime += dt * getClipCadence(activeAction, appearance.bodyType);
       cat.x = stageW * 0.5;
-      cat.y = stageH * 0.78;
+      cat.y = baseY;
       cat.yaw = currentYaw;
 
       const clipMeta = CLIP_MAP[activeAction] || CLIP_MAP.idle;
@@ -207,7 +207,6 @@ export function createPreviewStage360(canvas, {
     }
   };
 
-  // 水平滑鼠／觸控拖曳旋轉 0°–360°
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     if (mode === "prop") {
@@ -224,7 +223,6 @@ export function createPreviewStage360(canvas, {
   canvas.addEventListener("pointermove", (e) => {
     if (!dragging) return;
     const dx = e.clientX - dragStartX;
-    // 往右拖往順時針翻轉貓身，符合直覺 3D 轉盤手感
     targetYaw = normalizeAngle(dragStartYaw - dx * 0.014);
   });
 
@@ -247,9 +245,13 @@ export function createPreviewStage360(canvas, {
   rafId = window.requestAnimationFrame(renderFrame);
 
   const api = {
-    setYaw(rad) {
+    setYaw(rad, immediate = false) {
       if (mode === "prop") api.setAction("idle");
       targetYaw = normalizeAngle(rad);
+      if (immediate) currentYaw = targetYaw;
+    },
+    getYaw() {
+      return currentYaw;
     },
     focusView(viewId) {
       if (viewId in VIEW_YAWS) {
@@ -277,7 +279,7 @@ export function createPreviewStage360(canvas, {
           triggerAction(cat, "box", {
             x: stageW * 0.62,
             floorY: stageH * 0.86,
-            boxScale: 0.78,
+            boxScale: 0.86,
           });
         } else {
           triggerAction(cat, "butterfly", {
@@ -302,6 +304,25 @@ export function createPreviewStage360(canvas, {
   };
 
   return api;
+}
+
+// 渲染精巧高清縮圖（供 8 款花色卡與 6 個自訂槽位卡使用，統一對齊視平線）
+export function renderCatThumbnailDataUrl(appearance, paintDoc = null, { size = 128, yaw = Math.PI * 0.36 } = {}) {
+  if (typeof document === "undefined") return "";
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return "";
+  const scale = (size / 128) * 1.38;
+  const proj = projectPose("idle", 0.18, yaw, size * 0.5, size * 0.85, scale, 1, 1, 0, appearance?.bodyType || "munchkin");
+  drawCosmicCat(ctx, proj, {
+    appearance,
+    paintDoc,
+    hideShadow: false,
+    time: 0.8,
+  });
+  return c.toDataURL("image/png");
 }
 
 // 匯出高解析 512×512 透明底白邊貼紙 PNG

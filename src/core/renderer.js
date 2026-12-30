@@ -1,14 +1,16 @@
-// 管什麼：18 骨純白刀模貼紙 Canvas 2D 著色器，整合 8 款真實斑紋、四視圖智能接縫混合塗色、5 種材質疊層、配件與紙箱／蝴蝶／毛線球。
+// 管什麼：18 骨純白刀模貼紙 Canvas 2D 著色器，整合 8 款柔和斑紋、5 種外輪廓毛長／質感、6 款球面平衡眼型、四視圖精準貼圖與紙箱／蝴蝶／毛線球。
 // 誰呼叫：companionRuntime.js、塗裝工作室 360° 預覽與展示頁。
-// 關鍵數值：離屏畫布預設 320×320；白貼紙邊寬 3.4–4.1*s；支援 accessories（none/bow/glasses/halo/scarf）。
+// 關鍵數值：離屏畫布預設 320×320；白貼紙邊寬 3.4–4.1*s；球面眼位夾角 22° 確保 0°/30°/45°/90° 雙眼完全平衡不凸出臉頰。
 
 import { CLIP_MAP } from "./clips.js";
 import { COATS, drawCoatMarkings, resolveCoat } from "./coats.js";
-import { applyMaterialOverlay } from "./materials.js";
+import { applyMaterialOverlay, drawFurSilhouetteAttachments, getTailFurScale } from "./materials.js";
 import { computeViewBlendWeights } from "./paintSystem.js";
 import { projectPose } from "./rig.js";
 
 export { COATS };
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 let silCanvas = null;
 let silCtx = null;
@@ -135,9 +137,9 @@ function drawPlushCatEar(ctx, head, earTip, scale, color, earStyle = "classic", 
   }
 }
 
-function drawTailRibbon(ctx, pts, scale, puff, color) {
-  const baseR = (5.0 + puff * 3.8) * scale;
-  const tipR = (2.5 + puff * 2.6) * scale;
+function drawTailRibbon(ctx, pts, scale, puff, color, tailFurScale = 1) {
+  const baseR = (5.0 + puff * 3.8) * scale * tailFurScale;
+  const tipR = (2.5 + puff * 2.6) * scale * tailFurScale;
   for (let i = 0; i < pts.length - 1; i += 1) {
     const t0 = i / (pts.length - 1);
     const t1 = (i + 1) / (pts.length - 1);
@@ -190,6 +192,123 @@ function computeHeadFrame(proj) {
   const upY = dy / len;
   const rollAngle = Math.atan2(upX, -upY);
   return { upX, upY, earDist: len, rollAngle };
+}
+
+// 球面透視雙眼平衡幾何計算（純函式，同時供渲染器與單元測試驗證 0°/30°/45°/90° 雙眼對稱與臉頰邊界防溢出）
+const EYE_SURFACE_ALPHA = (22 * Math.PI) / 180;
+const COS_EYE_ALPHA = Math.cos(EYE_SURFACE_ALPHA);
+const SIN_EYE_ALPHA = Math.sin(EYE_SURFACE_ALPHA);
+
+export function computeBalancedEyeGeometry(proj, headFrame, useSideCarvedMouth = false) {
+  const s = proj.scale;
+  const head3 = proj.pose.head;
+  const yaw = proj.yaw;
+  const eyeXOff = useSideCarvedMouth ? 10.2 : 11.4;
+  const eyeLift = useSideCarvedMouth ? -3.4 : 0.4;
+  const eyeZSpan = 6.2;
+
+  const em = proj.pose.eyeMode;
+  const isSurprised = em === "wide" || em === "fierce";
+  const baseRx = (isSurprised ? 4.35 : 3.8) * s;
+  const baseRy = (isSurprised ? 5.15 : 4.6) * s;
+
+  const sinY = Math.sin(yaw);
+  const cosY = Math.cos(yaw);
+
+  const cosR = Math.cos(-headFrame.rollAngle);
+  const sinR = Math.sin(-headFrame.rollAngle);
+  const toHeadLocal = (pt) => {
+    const dx = pt.x - proj.head.x;
+    const dy = pt.y - proj.head.y;
+    return { lx: dx * cosR - dy * sinR, ly: dx * sinR + dy * cosR };
+  };
+  const fromHeadLocal = (lx, ly) => {
+    const c = Math.cos(headFrame.rollAngle);
+    const sn = Math.sin(headFrame.rollAngle);
+    return {
+      x: proj.head.x + lx * c - ly * sn,
+      y: proj.head.y + lx * sn + ly * c,
+    };
+  };
+
+  const makeEye = (side) => {
+    // side = -1 (貓左眼 z < 0), side = +1 (貓右眼 z > 0)
+    const pt3 = { x: head3.x + eyeXOff, y: head3.y + eyeLift, z: side * eyeZSpan };
+    const raw = proj.projectPoint(pt3);
+    // 球面法線與相機深度軸點積（保證 90° 完全相等、45° 溫和自然縮窄、0° 近側眼飽滿遠側眼隱藏）
+    const nDotV = COS_EYE_ALPHA * sinY + side * SIN_EYE_ALPHA * cosY;
+    const visible = nDotV > 0.05 && raw.depth >= proj.head.depth - 1.4;
+    const facingNorm = clamp((nDotV - 0.05) / 0.88, 0, 1);
+    const wScale = 0.78 + 0.22 * Math.sqrt(facingNorm);
+    const rx = baseRx * wScale;
+    const ry = baseRy;
+    const loc = toHeadLocal(raw);
+    return {
+      side,
+      outerDir: -side, // 永遠指向該眼的眼尾／太陽穴側（90°、45°、0°、180° 幾何皆一致）
+      raw,
+      lx: loc.lx,
+      ly: loc.ly,
+      depth: raw.depth,
+      nDotV,
+      wScale,
+      rx,
+      ry,
+      visible,
+    };
+  };
+
+  const left = makeEye(-1);
+  const right = makeEye(1);
+
+  // 雙眼同時可見時，略微緩和俯角產生的左右眼高度斜差，避免 3/4 側面五官顯得歪斜
+  if (left.visible && right.visible) {
+    const avgLy = (left.ly + right.ly) * 0.5;
+    left.ly = avgLy + (left.ly - avgLy) * 0.42;
+    right.ly = avgLy + (right.ly - avgLy) * 0.42;
+  }
+
+  // 硬性臉頰內縮約束：確保任何角度的眼眶外緣永遠距頭輪廓內側保留 >= 2.5*s 絨毛餘裕，絕不凸出臉頰
+  const clampEyeInsideCheek = (eye) => {
+    const yNorm = clamp(eye.ly / (15.6 * s), -0.82, 0.82);
+    const maxHeadX = 18.8 * s * Math.sqrt(Math.max(0.28, 1 - yNorm * yNorm));
+    const safeLimit = Math.max(0, maxHeadX - eye.rx - 2.5 * s);
+    let delta = 0;
+    if (Math.abs(eye.lx) > safeLimit) {
+      const clampedX = Math.sign(eye.lx) * safeLimit;
+      delta = clampedX - eye.lx;
+      eye.lx = clampedX;
+    }
+    return { delta, maxHeadX };
+  };
+
+  const cL = clampEyeInsideCheek(left);
+  const cR = clampEyeInsideCheek(right);
+  // 若遠側眼略向內收，將近側眼同方向微調 0.25 倍，維持自然眼距比例
+  if (left.visible && right.visible) {
+    if (cL.delta !== 0 && cR.delta === 0) right.lx += cL.delta * 0.25;
+    else if (cR.delta !== 0 && cL.delta === 0) left.lx += cR.delta * 0.25;
+  }
+
+  const posL = fromHeadLocal(left.lx, left.ly);
+  const posR = fromHeadLocal(right.lx, right.ly);
+  left.x = posL.x;
+  left.y = posL.y;
+  right.x = posR.x;
+  right.y = posR.y;
+  left.headEdgeMargin = cL.maxHeadX - (Math.abs(left.lx) + left.rx);
+  right.headEdgeMargin = cR.maxHeadX - (Math.abs(right.lx) + right.rx);
+
+  let faceRoll = headFrame.rollAngle;
+  if (left.visible && right.visible && Math.hypot(left.x - right.x, left.y - right.y) > 4 * s) {
+    const rawRoll = Math.atan2(left.y - right.y, left.x - right.x);
+    let diff = rawRoll - headFrame.rollAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    faceRoll = headFrame.rollAngle + clamp(diff, -0.09, 0.09);
+  }
+
+  return { left, right, faceRoll, baseRx, baseRy };
 }
 
 function carveSideMouth(sctx, headPt, rollAngle, facingDir, openAmt, s) {
@@ -310,7 +429,6 @@ function drawScarf(ctx, proj, time) {
   const sway = Math.sin(time * 4.2) * 2.4 * s;
 
   ctx.save();
-  // 飄逸小圍巾尾端（偏向胸前或背側自然垂落）
   const tailDir = facing >= 0 ? -1 : 1;
   ctx.fillStyle = "#D63A4D";
   ctx.strokeStyle = "#FFFFFF";
@@ -325,7 +443,6 @@ function drawScarf(ctx, proj, time) {
   ctx.fill();
   ctx.stroke();
 
-  // 圍巾主圈＋暖金條紋裝飾
   ctx.fillStyle = "#E8485C";
   ctx.beginPath();
   ctx.ellipse(nx, ny, 12.8 * s, 5.2 * s, 0, 0, Math.PI * 2);
@@ -343,28 +460,28 @@ function drawScarf(ctx, proj, time) {
   ctx.restore();
 }
 
-// 四視圖解剖分區來源座標（與 paintSystem.js 256×256 模板完全一致，將頭耳／軀幹四肢／尾巴獨立精準對位）
+// 四視圖解剖分區來源座標（精準對齊新版圓滾滾萌貓 256×256 塗色本模板）
 const VIEW_ZONE_RECTS = {
   front: {
-    head: { sx: 68, sy: 18, sw: 120, sh: 124 },
-    body: { sx: 64, sy: 120, sw: 128, sh: 106 },
-    tail: { sx: 162, sy: 108, sw: 52, sh: 80 },
+    head: { sx: 68, sy: 16, sw: 120, sh: 124 },
+    body: { sx: 66, sy: 124, sw: 124, sh: 104 },
+    tail: { sx: 162, sy: 100, sw: 54, sh: 92 },
   },
   back: {
-    head: { sx: 68, sy: 18, sw: 120, sh: 124 },
-    body: { sx: 64, sy: 120, sw: 128, sh: 106 },
+    head: { sx: 68, sy: 16, sw: 120, sh: 124 },
+    body: { sx: 66, sy: 124, sw: 124, sh: 104 },
     // 避開背脊中線 (x=128)，只取右側捲尾區，避免背面中央圖案重覆投影到尾巴
-    tail: { sx: 148, sy: 66, sw: 54, sh: 102 },
+    tail: { sx: 148, sy: 72, sw: 54, sh: 112 },
   },
   right: {
-    head: { sx: 116, sy: 18, sw: 104, sh: 122 },
-    body: { sx: 56, sy: 114, sw: 132, sh: 104 },
-    tail: { sx: 26, sy: 54, sw: 60, sh: 104 },
+    head: { sx: 114, sy: 16, sw: 108, sh: 122 },
+    body: { sx: 48, sy: 118, sw: 132, sh: 108 },
+    tail: { sx: 24, sy: 58, sw: 58, sh: 108 },
   },
   left: {
-    head: { sx: 36, sy: 18, sw: 104, sh: 122 },
-    body: { sx: 68, sy: 114, sw: 132, sh: 104 },
-    tail: { sx: 170, sy: 54, sw: 60, sh: 104 },
+    head: { sx: 34, sy: 16, sw: 108, sh: 122 },
+    body: { sx: 76, sy: 118, sw: 132, sh: 108 },
+    tail: { sx: 174, sy: 58, sw: 58, sh: 108 },
   },
 };
 
@@ -375,7 +492,6 @@ function resolveFeatherRightHeavy(secId, blend, yaw) {
   return Math.sin(yaw) >= 0;
 }
 
-// 單一解剖分區之 360° 雙視圖羽化混合貼圖（支援全域座標或頭耳旋轉局部座標）
 function drawZonePainted(targetCtx, paintDoc, blend, zoneKey, dst, size, proj, blendCanvasLocal, blendCtxLocal, transformFn = null) {
   const drawOne = (ctx, viewId) => {
     const viewCanvas = paintDoc.getViewCanvas(viewId, "render");
@@ -398,7 +514,6 @@ function drawZonePainted(targetCtx, paintDoc, blend, zoneKey, dst, size, proj, b
     if (transformFn) transformFn(blendCtxLocal);
     drawOne(blendCtxLocal, blend.secondary.id);
 
-    // 依相鄰視角左右幾何方位施加柔和水平漸層羽化，確保跨 45° 交換主次視圖時方向連續零跳變
     blendCtxLocal.globalCompositeOperation = "destination-in";
     const rightHeavy = resolveFeatherRightHeavy(blend.secondary.id, blend, proj.yaw);
     const grad = rightHeavy
@@ -420,8 +535,20 @@ function drawZonePainted(targetCtx, paintDoc, blend, zoneKey, dst, size, proj, b
   }
 }
 
-// 2D 四視圖解剖錨定混合貼圖：將頭耳、軀幹四肢與尾巴分別精準貼合至 18 骨部位，徹底消除尾巴擺動偏移與跨角鬼影
-function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFrame, facingDir, jawOpen, useSideCarvedMouth) {
+function composePaintedSilhouette(
+  off,
+  paintDoc,
+  L,
+  proj,
+  coat,
+  earStyle,
+  headFrame,
+  facingDir,
+  jawOpen,
+  useSideCarvedMouth,
+  materialId,
+  materialStrength,
+) {
   const {
     silCtx: sctx,
     blendCanvas: bc,
@@ -438,11 +565,13 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
   const plump = proj.pose.sitPlump || 0;
   const roundness = proj.bodyRoundness || 1;
   const pawRadScale = proj.bodyType === "munchkin" ? 0.94 : 1;
+  const tailFurScale = getTailFurScale(materialId, materialStrength);
   const blend = computeViewBlendWeights(proj.yaw);
 
-  // 1. 尾巴分區
+  // 1. 尾巴分區（含長毛／毛茸茸尾巴輪廓）
   tailX.clearRect(0, 0, size, size);
-  drawTailRibbon(tailX, L.tail, s, proj.pose.tailPuff, coat.fur);
+  drawTailRibbon(tailX, L.tail, s, proj.pose.tailPuff, coat.fur, tailFurScale);
+  drawFurSilhouetteAttachments(tailX, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "tail" });
   let tMinX = size;
   let tMinY = size;
   let tMaxX = 0;
@@ -453,7 +582,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     if (pt.x > tMaxX) tMaxX = pt.x;
     if (pt.y > tMaxY) tMaxY = pt.y;
   }
-  const tPad = 10 * s;
+  const tPad = 14 * s * tailFurScale;
   drawZonePainted(
     tailX,
     paintDoc,
@@ -462,8 +591,8 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     {
       x: tMinX - tPad,
       y: tMinY - tPad,
-      w: Math.max(20, tMaxX - tMinX + tPad * 2),
-      h: Math.max(20, tMaxY - tMinY + tPad * 2),
+      w: Math.max(24, tMaxX - tMinX + tPad * 2),
+      h: Math.max(24, tMaxY - tMinY + tPad * 2),
     },
     size,
     proj,
@@ -471,7 +600,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     bctx,
   );
 
-  // 2. 軀幹與四肢分區（完全排除尾巴水平偏移，精準對齊左右側體與背脊中心）
+  // 2. 軀幹與四肢分區（含圍脖／背毛輪廓）
   bodyX.clearRect(0, 0, size, size);
   const bodyParts = [
     { z: L.pawBL.depth, draw: () => capsule(bodyX, L.hipBL, L.pawBL, (5.8 + plump * 1.4) * s * pawRadScale, 4.3 * s * pawRadScale, coat.fur) },
@@ -484,6 +613,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
   ];
   bodyParts.sort((a, b) => a.z - b.z);
   for (const part of bodyParts) part.draw();
+  drawFurSilhouetteAttachments(bodyX, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "body" });
 
   const torsoPts = [
     { pt: L.pelvis, r: (12.2 + plump * 3.0) * s * roundness },
@@ -510,10 +640,10 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     blend,
     "body",
     {
-      x: bMinX - 2 * s,
-      y: bMinY - 2 * s,
-      w: Math.max(24, bMaxX - bMinX + 4 * s),
-      h: Math.max(24, bMaxY - bMinY + 4 * s),
+      x: bMinX - 3 * s,
+      y: bMinY - 3 * s,
+      w: Math.max(24, bMaxX - bMinX + 6 * s),
+      h: Math.max(24, bMaxY - bMinY + 6 * s),
     },
     size,
     proj,
@@ -521,7 +651,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     bctx,
   );
 
-  // 3. 頭部與雙耳分區（鎖定 L.head 旋轉局部座標，確保粉紅雙耳與額頭愛心 100% 精準對位）
+  // 3. 頭部與雙耳分區（含頰毛與耳尖聰明毛）
   headX.clearRect(0, 0, size, size);
   drawPlushCatEar(headX, L.head, L.earL, s, coat.fur, earStyle, null);
   drawPlushCatEar(headX, L.head, L.earR, s, coat.fur, earStyle, null);
@@ -533,6 +663,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
   headX.ellipse(0, 0, 18.8 * s, 15.6 * s, 0, 0, Math.PI * 2);
   headX.fill();
   headX.restore();
+  drawFurSilhouetteAttachments(headX, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "head" });
   if (useSideCarvedMouth) {
     carveSideMouth(headX, L.head, headFrame.rollAngle, facingDir, jawOpen, s);
   }
@@ -572,7 +703,7 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
     headTransform,
   );
 
-  // 4. 依 3D 深度組裝三分區至 sctx（正面頭在前、背面尾巴與背脊在前，零遮擋穿幫）
+  // 4. 依 3D 深度組裝三分區至 sctx
   sctx.clearRect(0, 0, size, size);
   const layers = [
     { z: L.tail[2].depth - 2, canvas: tailC },
@@ -585,6 +716,297 @@ function composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFr
   }
 }
 
+// 繪製單一隻眼睛（支援 6 款眼型 ＋ 全動態表情覆寫，等寬筆畫＋等高垂直比例＋零疊加衝突）
+function renderSingleEye(ctx, eye, { faceStyle, faceRoll, em, s, coat, isCosmicRingEye, accessory, time, lookAngle }) {
+  if (!eye.visible) return;
+  const { rx, ry, wScale, outerDir } = eye;
+  const wearsVisor = em === "glasses";
+  const wearsShades = accessory === "glasses" && !wearsVisor;
+  const isSurprised = em === "wide" || em === "fierce";
+  const inkStroke = isCosmicRingEye ? coat.eyeStroke : coat.pupil;
+
+  ctx.save();
+  ctx.translate(eye.x, eye.y);
+  ctx.rotate(faceRoll);
+
+  const lx = lookAngle !== null ? Math.cos(lookAngle - faceRoll) * 0.95 * s * wScale : 0;
+  const ly = lookAngle !== null ? Math.sin(lookAngle - faceRoll) * 0.85 * s : 0;
+
+  // --- 動態表情覆寫層（blink / sleep / happy / dizzy 優先，確保任何眼型進入待機表情都自然無雙重眼疊加） ---
+  if (em === "blink" || em === "sleep") {
+    ctx.strokeStyle = inkStroke;
+    ctx.lineWidth = (faceStyle === "ditto" ? 1.75 : 1.95) * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    if (faceStyle === "ditto") {
+      ctx.moveTo(-2.5 * s * wScale, 0.2 * s);
+      ctx.quadraticCurveTo(0, 1.3 * s, 2.5 * s * wScale, 0.2 * s);
+    } else {
+      ctx.moveTo(-3.3 * s * wScale, 0.1 * s);
+      ctx.quadraticCurveTo(0, 3.0 * s, 3.3 * s * wScale, 0.1 * s);
+    }
+    ctx.stroke();
+  } else if (em === "happy") {
+    // 飽滿溫柔笑彎月牙（嚕頭呼嚕／吐司趴／洗臉／打哈欠皆自然融合）
+    ctx.strokeStyle = inkStroke;
+    ctx.lineWidth = 2.05 * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-3.4 * s * wScale, 1.35 * s);
+    ctx.quadraticCurveTo(0, -2.65 * s, 3.4 * s * wScale, 1.35 * s);
+    ctx.stroke();
+  } else if (em === "dizzy") {
+    ctx.strokeStyle = inkStroke;
+    ctx.lineWidth = 1.65 * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.5 * s * wScale, time * 8, time * 8 + Math.PI * 1.6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 1.6 * s * wScale, -time * 8, -time * 8 + Math.PI * 1.5);
+    ctx.stroke();
+  } else if (faceStyle === "ditto") {
+    // 2) 呆萌豆豆眼（遇嚇一跳放大為超萌驚訝豆豆）
+    const rScale = isSurprised ? 1.24 : 1.0;
+    ctx.fillStyle = isCosmicRingEye ? coat.eyeSolid : coat.pupil;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2.15 * s * wScale * rScale, 2.25 * s * rScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (faceStyle === "crescent" && !isSurprised) {
+    // 4) 笑彎月牙（飽滿豐潤開心彎月弧，一眼傳遞治癒微笑感）
+    const hw = 4.15 * s * wScale;
+    ctx.fillStyle = inkStroke;
+    ctx.beginPath();
+    ctx.moveTo(-hw, 1.85 * s);
+    ctx.quadraticCurveTo(0, -4.15 * s, hw, 1.85 * s);
+    ctx.quadraticCurveTo(hw * 0.74, 2.55 * s, hw * 0.54, 1.55 * s);
+    ctx.quadraticCurveTo(0, -1.65 * s, -hw * 0.54, 1.55 * s);
+    ctx.quadraticCurveTo(-hw * 0.74, 2.55 * s, -hw, 1.85 * s);
+    ctx.closePath();
+    ctx.fill();
+  } else if (faceStyle === "sleepy" && !isSurprised) {
+    // 3) 慵懶半瞇（溫柔微垂上眼皮裁切半圓寶石眼＋柔光，通用全部花色與自訂塗色不穿幫）
+    const lidY = -0.95 * s;
+    const lidDropOuter = 0.35 * s;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-rx * 1.25, lidY - outerDir * lidDropOuter * 0.25);
+    ctx.quadraticCurveTo(0, lidY + 0.5 * s, rx * 1.25, lidY + outerDir * lidDropOuter * 0.5);
+    ctx.lineTo(rx * 1.35, ry * 1.4);
+    ctx.lineTo(-rx * 1.35, ry * 1.4);
+    ctx.closePath();
+    ctx.clip();
+
+    if (isCosmicRingEye) {
+      ctx.fillStyle = coat.eyeFill;
+      ctx.strokeStyle = coat.eyeStroke;
+      ctx.lineWidth = 1.8 * s;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.2 * s, rx, ry * 0.94, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = coat.eyeSolid;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.2 * s, rx, ry * 0.94, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(18, 22, 34, 0.42)";
+      ctx.lineWidth = 0.85 * s;
+      ctx.stroke();
+
+      ctx.fillStyle = coat.pupil;
+      ctx.beginPath();
+      ctx.ellipse(lx * 0.4, ly * 0.3 + 0.45 * s, 1.55 * s * wScale, 2.25 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.beginPath();
+      ctx.arc(-0.9 * s * wScale, 0.4 * s, 0.92 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 絲滑溫柔上眼瞼弧線（等粗不隨側面變細）
+    ctx.strokeStyle = inkStroke;
+    ctx.lineWidth = 1.75 * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-rx * 1.05, lidY - outerDir * 0.12 * s);
+    ctx.quadraticCurveTo(0, lidY + 0.65 * s, rx * 1.05, lidY + outerDir * 0.36 * s);
+    ctx.stroke();
+  } else if (faceStyle === "sparkle") {
+    // 5) 星星水汪（水潤深邃大圓瞳＋亮澄下緣月牙反光＋高辨識度純白四芒星高光）
+    const srx = rx * 1.08;
+    const sry = ry * 1.07;
+    ctx.save();
+    ctx.shadowColor = coat.eyeGlow;
+    ctx.shadowBlur = 4.2 * s;
+    ctx.fillStyle = isCosmicRingEye ? coat.eyeFill : coat.eyeSolid;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, srx, sry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (isCosmicRingEye) {
+      ctx.strokeStyle = coat.eyeStroke;
+      ctx.lineWidth = 1.8 * s;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (!isCosmicRingEye) {
+      ctx.strokeStyle = "rgba(18, 22, 34, 0.45)";
+      ctx.lineWidth = 0.85 * s;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, srx, sry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 深邃大水汪汪圓瞳（襯托純白四芒星清晰閃耀）
+      ctx.fillStyle = coat.pupil;
+      ctx.beginPath();
+      ctx.ellipse(lx * 0.4, ly * 0.35 - 0.15 * s, (isSurprised ? 2.4 : 2.65) * s * wScale, (isSurprised ? 2.95 : 3.25) * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 下緣水光柔亮新月反光弧
+      ctx.strokeStyle = "rgba(255, 250, 225, 0.82)";
+      ctx.lineWidth = 1.3 * s;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 0.45 * s, Math.min(srx, sry) * 0.66, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+
+    // 清晰亮眼四芒星主高光＋右下微星點
+    drawFourPointStar(ctx, lx * 0.25 - 0.65 * s * wScale, ly * 0.25 - 1.35 * s, 2.45 * s, "#FFFFFF");
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.arc(lx * 0.25 + 1.25 * s * wScale, ly * 0.25 + 1.4 * s, 0.72 * s, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (faceStyle === "cool") {
+    // 6) 微挑酷眼（飽滿清透微傾貓眼虹膜＋眼尾優雅俐落上挑眼線＋貓咪豎瞳，酷又可愛不瞇成細縫）
+    const tilt = outerDir * -0.14;
+    ctx.save();
+    ctx.rotate(tilt);
+
+    const crx = rx * 1.04;
+    const cry = ry * (isSurprised ? 1.02 : 0.94);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-crx * 1.04, 0.15 * s);
+    ctx.quadraticCurveTo(0, -cry * 1.02, crx * 1.04, -0.35 * s);
+    ctx.quadraticCurveTo(crx * 0.18, cry * 1.28, -crx * 1.04, 0.15 * s);
+    ctx.closePath();
+    ctx.fillStyle = isCosmicRingEye ? coat.eyeFill : coat.eyeSolid;
+    ctx.fill();
+    ctx.clip();
+
+    if (!isCosmicRingEye) {
+      ctx.fillStyle = coat.pupil;
+      ctx.beginPath();
+      ctx.ellipse(lx * 0.4, ly * 0.3 + 0.1 * s, (isSurprised ? 1.55 : 1.28) * s * wScale, cry * 0.76, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.beginPath();
+    ctx.arc(lx * 0.25 - outerDir * 0.85 * s * wScale, ly * 0.25 - 1.15 * s, 1.08 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 下眼緣微細勾勒，襯出清透虹膜
+    ctx.strokeStyle = isCosmicRingEye ? coat.eyeStroke : "rgba(18, 22, 34, 0.44)";
+    ctx.lineWidth = (isCosmicRingEye ? 1.3 : 0.9) * s;
+    ctx.beginPath();
+    ctx.moveTo(-crx * 0.98, 0.2 * s);
+    ctx.quadraticCurveTo(crx * 0.16, cry * 1.24, crx * 0.96, -0.25 * s);
+    ctx.stroke();
+
+    // 俐落微挑貓眼上眼線＋眼尾小鉤（等寬精緻）
+    ctx.strokeStyle = inkStroke;
+    ctx.lineWidth = 1.85 * s;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-crx * 1.04, 0.12 * s);
+    ctx.quadraticCurveTo(0, -cry * 1.02, crx * 1.02, -0.35 * s);
+    ctx.lineTo(crx * 1.02 + outerDir * 1.6 * s * wScale, -1.15 * s);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    // 1) 經典亮眼（star — 圓潤大寶石眼＋大小雙高光，最討喜招牌款）
+    if (isCosmicRingEye && !isSurprised) {
+      ctx.save();
+      ctx.shadowColor = coat.eyeGlow;
+      ctx.shadowBlur = 4.5 * s;
+      ctx.fillStyle = coat.eyeFill;
+      ctx.strokeStyle = coat.eyeStroke;
+      ctx.lineWidth = 1.9 * s;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = coat.eyeStroke;
+      ctx.beginPath();
+      ctx.arc(lx * 0.75 + 0.4 * s * wScale, ly * 0.75 - 1.25 * s, 1.05 * s, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.save();
+      ctx.shadowColor = coat.eyeGlow;
+      ctx.shadowBlur = 3.2 * s;
+      ctx.fillStyle = coat.eyeSolid;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = "rgba(18, 22, 34, 0.46)";
+      ctx.lineWidth = 0.85 * s;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = coat.pupil;
+      ctx.beginPath();
+      ctx.ellipse(lx * 0.5, ly * 0.45, (isSurprised ? 1.7 : 1.65) * s * wScale, (isSurprised ? 2.55 : 2.55) * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 大小雙純白高光（保持圓形不壓扁，閃亮透徹）
+      ctx.fillStyle = "#FFFFFF";
+      ctx.beginPath();
+      ctx.arc(lx * 0.32 - 0.9 * s * wScale, ly * 0.32 - 1.6 * s, 1.22 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(lx * 0.32 + 0.85 * s * wScale, ly * 0.32 + 1.35 * s, 0.55 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 眼鏡查庫／酷墨鏡配件覆蓋
+  if (wearsVisor) {
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 1.9 * s;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx + 2.2 * s * wScale, ry + 1.6 * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (wearsShades) {
+    const sw = (rx + 2.0 * s) * Math.max(0.84, wScale);
+    const sh = ry + 1.0 * s;
+    ctx.fillStyle = "rgba(15, 20, 32, 0.92)";
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 1.15 * s;
+    ctx.beginPath();
+    ctx.roundRect(-sw, -sh * 0.82, sw * 2, sh * 1.66, 2.8 * s);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 1.1 * s;
+    ctx.beginPath();
+    ctx.moveTo(-sw * 0.52, -sh * 0.52);
+    ctx.lineTo(-sw * 0.1, sh * 0.42);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function drawCosmicCat(
   ctx,
   proj,
@@ -595,12 +1017,13 @@ export function drawCosmicCat(
   const faceStyle = appearance?.faceStyle ?? "star";
   const accessory = appearance?.accessory ?? "none";
   const earStyle = appearance?.earStyle ?? "classic";
-  const materialId = appearance?.material ?? "plush";
+  const materialId = appearance?.material ?? "short_fur";
   const materialStrength = appearance?.materialStrength ?? null;
   const usePaint = Boolean(paintDoc && paintDoc.hasCustomEdits && appearance?.paintEnabled !== false);
   const s = proj.scale;
   const roundness = proj.bodyRoundness || 1;
   const pawRadScale = proj.bodyType === "munchkin" ? 0.94 : 1;
+  const tailFurScale = getTailFurScale(materialId, materialStrength);
 
   const off = ensureOffscreen(320);
   if (!off) return;
@@ -639,18 +1062,43 @@ export function drawCosmicCat(
   const jawOpen = proj.pose.jawOpen || 0;
   const useSideCarvedMouth = sideAmt > 0.55 && jawOpen > 0.14;
 
-  // --- Pass 1：離屏融合成 18 骨無縫有機剪影（自訂塗裝走解剖分區精準貼圖，預設走 8 款程序化斑紋） ---
+  // --- Pass 1：離屏融合成 18 骨有機剪影（含毛茸茸／蓬鬆長毛外輪廓毛簇！） ---
   if (usePaint) {
-    composePaintedSilhouette(off, paintDoc, L, proj, coat, earStyle, headFrame, facingDir, jawOpen, useSideCarvedMouth);
+    composePaintedSilhouette(
+      off,
+      paintDoc,
+      L,
+      proj,
+      coat,
+      earStyle,
+      headFrame,
+      facingDir,
+      jawOpen,
+      useSideCarvedMouth,
+      materialId,
+      materialStrength,
+    );
   } else {
     sctx.clearRect(0, 0, size, size);
     const parts = [
-      { z: L.tail[2].depth - 2, draw: () => drawTailRibbon(sctx, L.tail, s, proj.pose.tailPuff, coat.fur) },
+      {
+        z: L.tail[2].depth - 2,
+        draw: () => {
+          drawTailRibbon(sctx, L.tail, s, proj.pose.tailPuff, coat.fur, tailFurScale);
+          drawFurSilhouetteAttachments(sctx, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "tail" });
+        },
+      },
       { z: L.pawBL.depth, draw: () => capsule(sctx, L.hipBL, L.pawBL, (5.8 + plump * 1.4) * s * pawRadScale, 4.3 * s * pawRadScale, coat.fur) },
       { z: L.pawBR.depth, draw: () => capsule(sctx, L.hipBR, L.pawBR, (5.8 + plump * 1.4) * s * pawRadScale, 4.3 * s * pawRadScale, coat.fur) },
       { z: L.pelvis.depth, draw: () => capsule(sctx, L.pelvis, L.spine, (12.2 + plump * 3.0) * s * roundness, (11.5 + plump * 1.4) * s * roundness, coat.fur) },
       { z: L.chest.depth, draw: () => capsule(sctx, L.spine, L.chest, (11.5 + plump * 1.2) * s * roundness, (11.8 + plump * 0.6) * s * roundness, coat.fur) },
-      { z: L.neck.depth, draw: () => capsule(sctx, L.chest, L.head, 9.8 * s * roundness, 9.6 * s, coat.fur) },
+      {
+        z: L.neck.depth,
+        draw: () => {
+          capsule(sctx, L.chest, L.head, 9.8 * s * roundness, 9.6 * s, coat.fur);
+          drawFurSilhouetteAttachments(sctx, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "body" });
+        },
+      },
       { z: L.pawFL.depth, draw: () => capsule(sctx, L.shoulderFL, L.pawFL, 5.2 * s * pawRadScale, 4.1 * s * pawRadScale, coat.fur) },
       { z: L.pawFR.depth, draw: () => capsule(sctx, L.shoulderFR, L.pawFR, 5.2 * s * pawRadScale, 4.1 * s * pawRadScale, coat.fur) },
       {
@@ -667,6 +1115,7 @@ export function drawCosmicCat(
           sctx.ellipse(0, 0, 18.8 * s, 15.6 * s, 0, 0, Math.PI * 2);
           sctx.fill();
           sctx.restore();
+          drawFurSilhouetteAttachments(sctx, { materialId, strength: materialStrength, L, proj, coat, earStyle, headFrame, zone: "head" });
         },
       },
     ];
@@ -677,10 +1126,9 @@ export function drawCosmicCat(
       carveSideMouth(sctx, L.head, headFrame.rollAngle, facingDir, jawOpen, s);
     }
 
-    // 先為基礎毛色上色調體積高光（避免深色貓的 furRim 把賓士雪白口罩／白胸蓋灰），再疊 8 款斑紋
     sctx.save();
     sctx.globalCompositeOperation = "source-atop";
-    sctx.globalAlpha = 0.85;
+    sctx.globalAlpha = 0.82;
     const baseRimGrad = sctx.createRadialGradient(L.head.x - 5 * s, L.head.y - 13 * s, 3, L.chest.x, L.chest.y, 58 * s);
     baseRimGrad.addColorStop(0, coat.furRim);
     baseRimGrad.addColorStop(1, coat.furRimEnd);
@@ -691,10 +1139,10 @@ export function drawCosmicCat(
     drawCoatMarkings(sctx, L, proj, coat, s, time, projectLocal);
   }
 
-  // 2 階賽璐珞柔光與底部體積陰影（改用純白微光，保護雪白斑紋與自訂亮色不發灰）
+  // 柔和頂光與輕盈落地體積陰影（淡化底線陰影，杜絕肚底暗環鏡像感）
   sctx.save();
   sctx.globalCompositeOperation = "source-atop";
-  sctx.globalAlpha = usePaint ? 0.35 : 0.22;
+  sctx.globalAlpha = usePaint ? 0.34 : 0.22;
   const topSheen = sctx.createRadialGradient(L.head.x - 6 * s, L.head.y - 14 * s, 3, L.chest.x, L.chest.y, 56 * s);
   topSheen.addColorStop(0, "rgba(255, 255, 255, 0.85)");
   topSheen.addColorStop(1, "rgba(255, 255, 255, 0)");
@@ -702,18 +1150,18 @@ export function drawCosmicCat(
   sctx.fillRect(0, 0, size, size);
 
   if (coat.furShade) {
-    sctx.globalAlpha = usePaint ? 0.55 : 0.85;
+    sctx.globalAlpha = usePaint ? 0.42 : 0.62;
     const shadeGrad = sctx.createLinearGradient(0, L.spine.y - 2 * s, 0, cy + 8 * s);
     shadeGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-    shadeGrad.addColorStop(0.62, "rgba(0, 0, 0, 0)");
+    shadeGrad.addColorStop(0.68, "rgba(0, 0, 0, 0)");
     shadeGrad.addColorStop(1, coat.furShade);
     sctx.fillStyle = shadeGrad;
     sctx.fillRect(0, 0, size, size);
   }
   sctx.restore();
 
-  // ③ 5 種材質質感疊層（plush / velvet / stardust / knit / sticker）
-  applyMaterialOverlay(sctx, { materialId, strength: materialStrength, L, proj, size, time });
+  // ③ 5 種毛質內部紋理疊層（short_fur / fluffy / long_fur / stardust / knit）
+  applyMaterialOverlay(sctx, { materialId, strength: materialStrength, L, proj, coat, size, time });
 
   // --- Pass 2：零陰影合成 100% 銳利實心純白刀模貼紙圖層 ---
   mctx.clearRect(0, 0, size, size);
@@ -761,7 +1209,7 @@ export function drawCosmicCat(
     mctx.globalCompositeOperation = "source-over";
     for (let i = 0; i < 8; i += 1) {
       const ang = (Math.PI * 2 * i) / 8;
-      ctx.drawImage(mc, drawX + Math.cos(ang) * 1.3, drawY + Math.sin(ang) * 1.3);
+      ctx.drawImage(mc, drawX + Math.cos(ang) * 1.25, drawY + Math.sin(ang) * 1.25);
     }
   }
 
@@ -774,201 +1222,58 @@ export function drawCosmicCat(
     drawFourPointStar(ctx, tip.x, tip.y, 3.8 * s, coat.haloStar);
   }
 
-  // --- 3D 鎖臉五官（雙眼、小粉鼻、腮紅、小嘴） ---
-  const head3 = proj.pose.head;
-  const eyeXOff = useSideCarvedMouth ? 11.8 : 14.2;
-  const eyeLift = useSideCarvedMouth ? -3.8 : 0.2;
-  const eyeL3 = { x: head3.x + eyeXOff, y: head3.y + eyeLift, z: -6.2 };
-  const eyeR3 = { x: head3.x + eyeXOff, y: head3.y + eyeLift, z: 6.2 };
-  const mouth3 = { x: head3.x + 12.2, y: head3.y + 5.0, z: 0 };
-  const eyeLP = proj.projectPoint(eyeL3);
-  const eyeRP = proj.projectPoint(eyeR3);
-  const mouthP = proj.projectPoint(mouth3);
-
-  const eyeLVis = eyeLP.depth >= proj.head.depth - 0.5;
-  const eyeRVis = eyeRP.depth >= proj.head.depth - 0.5;
-  let faceRoll = headFrame.rollAngle;
-  if (eyeLVis && eyeRVis && Math.hypot(eyeLP.x - eyeRP.x, eyeLP.y - eyeRP.y) > 4 * s) {
-    faceRoll = Math.atan2(eyeLP.y - eyeRP.y, eyeLP.x - eyeRP.x);
-  }
-
+  // --- 3D 球面平衡五官（6 款眼型、小粉鼻、腮紅、小嘴） ---
+  const eyeGeom = computeBalancedEyeGeometry(proj, headFrame, useSideCarvedMouth);
+  const { left: eyeL, right: eyeR, faceRoll } = eyeGeom;
+  const eyeLVis = eyeL.visible;
+  const eyeRVis = eyeR.visible;
   const isCosmicRingEye = coat.id === "cosmic_black";
-  const drawEye = (ep, visible) => {
-    if (!visible) return;
-    const vis = Math.min(1, Math.max(0.38, (ep.depth - proj.head.depth + 2.5) / 14));
-    const em = proj.pose.eyeMode;
-    const wearsVisor = em === "glasses";
-    const wearsShades = accessory === "glasses" && !wearsVisor;
-    const isSurprised = em === "wide" || em === "fierce";
-    const rx = (isSurprised ? 4.6 : 3.9) * s * vis;
-    const ry = (isSurprised ? 5.5 : 5.0) * s;
+  const em = proj.pose.eyeMode;
 
-    ctx.save();
-    ctx.translate(ep.x, ep.y);
-    ctx.rotate(faceRoll);
-
-    if (faceStyle === "ditto") {
-      if (em === "sleep" || em === "blink") {
-        ctx.strokeStyle = coat.eyeStroke;
-        ctx.lineWidth = 1.65 * s;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(-2.4 * s * vis, 0);
-        ctx.lineTo(2.4 * s * vis, 0);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = isCosmicRingEye ? coat.eyeSolid : coat.pupil;
-        ctx.beginPath();
-        ctx.arc(0, 0, 2.05 * s * Math.max(0.65, vis), 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (em === "blink" || em === "sleep") {
-      ctx.strokeStyle = isCosmicRingEye ? coat.eyeStroke : coat.pupil;
-      ctx.lineWidth = 1.85 * s;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(-3.4 * s * vis, 0.2 * s);
-      ctx.quadraticCurveTo(0, 3.2 * s, 3.4 * s * vis, 0.2 * s);
-      ctx.stroke();
-    } else if (em === "happy") {
-      ctx.strokeStyle = isCosmicRingEye ? coat.eyeStroke : coat.pupil;
-      ctx.lineWidth = 1.85 * s;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(-3.5 * s * vis, 1.4 * s);
-      ctx.quadraticCurveTo(0, -2.5 * s, 3.5 * s * vis, 1.4 * s);
-      ctx.stroke();
-    } else if (em === "dizzy") {
-      ctx.strokeStyle = isCosmicRingEye ? coat.eyeStroke : coat.pupil;
-      ctx.lineWidth = 1.7 * s;
-      ctx.beginPath();
-      ctx.arc(0, 0, 3.8 * s * vis, time * 8, time * 8 + Math.PI * 1.6);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, 1.7 * s * vis, -time * 8, -time * 8 + Math.PI * 1.5);
-      ctx.stroke();
-    } else {
-      const lx = lookAngle !== null ? Math.cos(lookAngle - faceRoll) * 1.1 * s : 0;
-      const ly = lookAngle !== null ? Math.sin(lookAngle - faceRoll) * 1.0 * s : 0;
-
-      if (isCosmicRingEye && !isSurprised) {
-        ctx.save();
-        ctx.shadowColor = coat.eyeGlow;
-        ctx.shadowBlur = 4.5 * s;
-        ctx.fillStyle = coat.eyeFill;
-        ctx.strokeStyle = coat.eyeStroke;
-        ctx.lineWidth = 1.95 * s;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-        ctx.fillStyle = coat.eyeStroke;
-        ctx.beginPath();
-        ctx.arc(lx * 0.8 + 0.4 * s * vis, ly * 0.8 - 1.3 * s, 1.05 * s, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // 擬真寶石貓眼（琥珀金／翠綠／冰藍／柔藍）：實心虹膜＋垂直微橢圓瞳孔＋雙高光點
-        ctx.save();
-        ctx.shadowColor = coat.eyeGlow;
-        ctx.shadowBlur = 3.5 * s;
-        ctx.fillStyle = coat.eyeSolid;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        ctx.strokeStyle = "rgba(18, 22, 34, 0.45)";
-        ctx.lineWidth = 0.85 * s;
-        ctx.stroke();
-
-        ctx.fillStyle = coat.pupil;
-        ctx.beginPath();
-        ctx.ellipse(lx * 0.55, ly * 0.5, (isSurprised ? 1.85 : 1.55) * s * vis, (isSurprised ? 2.8 : 2.55) * s, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = "#FFFFFF";
-        ctx.beginPath();
-        ctx.arc(lx * 0.35 - 0.9 * s * vis, ly * 0.35 - 1.75 * s, 1.25 * s, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(lx * 0.35 + 0.85 * s * vis, ly * 0.35 + 1.45 * s, 0.55 * s, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    if (wearsVisor) {
-      ctx.strokeStyle = "#38BDF8";
-      ctx.lineWidth = 1.9 * s;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx + 2.4 * s * vis, ry + 1.8 * s, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (wearsShades) {
-      // 酷墨鏡鏡片（深墨灰漸層＋斜切反光高光＋精緻白框邊）
-      const sw = (rx + 2.2 * s) * Math.max(0.75, vis);
-      const sh = ry + 1.2 * s;
-      ctx.fillStyle = "rgba(15, 20, 32, 0.92)";
-      ctx.strokeStyle = "#FFFFFF";
-      ctx.lineWidth = 1.15 * s;
-      ctx.beginPath();
-      ctx.roundRect(-sw, -sh * 0.82, sw * 2, sh * 1.68, 2.8 * s);
-      ctx.fill();
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-      ctx.lineWidth = 1.1 * s;
-      ctx.beginPath();
-      ctx.moveTo(-sw * 0.52, -sh * 0.52);
-      ctx.lineTo(-sw * 0.1, sh * 0.42);
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  drawEye(eyeLP, eyeLVis);
-  drawEye(eyeRP, eyeRVis);
+  renderSingleEye(ctx, eyeL, { faceStyle, faceRoll, em, s, coat, isCosmicRingEye, accessory, time, lookAngle });
+  renderSingleEye(ctx, eyeR, { faceStyle, faceRoll, em, s, coat, isCosmicRingEye, accessory, time, lookAngle });
 
   // 眼鏡／酷墨鏡鼻樑橫桿
-  if ((proj.pose.eyeMode === "glasses" || accessory === "glasses") && eyeLVis && eyeRVis) {
-    ctx.strokeStyle = proj.pose.eyeMode === "glasses" ? "#38BDF8" : "#1B2233";
+  if ((em === "glasses" || accessory === "glasses") && eyeLVis && eyeRVis) {
+    ctx.strokeStyle = em === "glasses" ? "#38BDF8" : "#1B2233";
     ctx.lineWidth = 1.8 * s;
     ctx.beginPath();
-    ctx.moveTo((eyeLP.x + eyeRP.x) * 0.5 - 2.4 * s, (eyeLP.y + eyeRP.y) * 0.5);
-    ctx.lineTo((eyeLP.x + eyeRP.x) * 0.5 + 2.4 * s, (eyeLP.y + eyeRP.y) * 0.5);
+    ctx.moveTo((eyeL.x + eyeR.x) * 0.5 - 2.3 * s, (eyeL.y + eyeR.y) * 0.5);
+    ctx.lineTo((eyeL.x + eyeR.x) * 0.5 + 2.3 * s, (eyeL.y + eyeR.y) * 0.5);
     ctx.stroke();
   }
 
-  // 可愛小粉鼻／立體貓鼻頭（非豆豆眼且正面朝向時顯示）
+  const downX = -Math.sin(faceRoll);
+  const downY = Math.cos(faceRoll);
+  const rightX = Math.cos(faceRoll);
+  const rightY = Math.sin(faceRoll);
+
+  // 可愛小粉鼻／立體貓鼻頭
   if (faceStyle !== "ditto" && !isCosmicRingEye && !useSideCarvedMouth && coat.nose && eyeLVis && eyeRVis) {
-    const downX = -Math.sin(faceRoll);
-    const downY = Math.cos(faceRoll);
-    const nx = (eyeLP.x + eyeRP.x) * 0.5 + downX * 2.5 * s;
-    const ny = (eyeLP.y + eyeRP.y) * 0.5 + downY * 2.5 * s;
+    const nx = (eyeL.x + eyeR.x) * 0.5 + downX * 2.5 * s;
+    const ny = (eyeL.y + eyeR.y) * 0.5 + downY * 2.5 * s;
     ctx.save();
     ctx.translate(nx, ny);
     ctx.rotate(faceRoll);
     ctx.fillStyle = coat.nose;
     ctx.beginPath();
-    ctx.moveTo(-1.8 * s, -0.7 * s);
-    ctx.lineTo(1.8 * s, -0.7 * s);
-    ctx.quadraticCurveTo(0, 1.8 * s, -1.8 * s, -0.7 * s);
+    ctx.moveTo(-1.75 * s, -0.65 * s);
+    ctx.lineTo(1.75 * s, -0.65 * s);
+    ctx.quadraticCurveTo(0, 1.75 * s, -1.75 * s, -0.65 * s);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
   if (proj.pose.blush && coat.blush && eyeLVis && eyeRVis) {
-    const downX = -Math.sin(faceRoll);
-    const downY = Math.cos(faceRoll);
-    const rightX = Math.cos(faceRoll);
-    const rightY = Math.sin(faceRoll);
     ctx.save();
     ctx.fillStyle = coat.blush;
-    for (const [ep, dir] of [[eyeLP, -1], [eyeRP, 1]]) {
+    for (const [ep, dir] of [[eyeL, -1], [eyeR, 1]]) {
       ctx.save();
-      ctx.translate(ep.x + rightX * dir * 3.8 * s + downX * 3.6 * s, ep.y + rightY * dir * 3.8 * s + downY * 3.6 * s);
+      ctx.translate(ep.x + rightX * dir * 3.5 * s + downX * 3.5 * s, ep.y + rightY * dir * 3.5 * s + downY * 3.5 * s);
       ctx.rotate(faceRoll);
       ctx.beginPath();
-      ctx.ellipse(0, 0, 3.0 * s, 1.65 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 2.8 * s * ep.wScale, 1.55 * s, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -992,20 +1297,23 @@ export function drawCosmicCat(
     ctx.restore();
   }
 
-  const showDittoMouth = faceStyle === "ditto" && !useSideCarvedMouth && mouthP.depth >= proj.head.depth + 0.5;
-  if (showDittoMouth || (!useSideCarvedMouth && mouthP.depth >= proj.head.depth + 0.8 && proj.pose.mouthMode !== "closed")) {
-    const mm = proj.pose.mouthMode;
-    const mVis = Math.min(1, Math.max(0.38, (mouthP.depth - proj.head.depth + 1.5) / 14));
+  const head3 = proj.pose.head;
+  const mouth3 = { x: head3.x + 11.4, y: head3.y + 5.2, z: 0 };
+  const mouthP = proj.projectPoint(mouth3);
+  const mm = proj.pose.mouthMode;
+  const mouthVisible = !useSideCarvedMouth && mouthP.depth >= proj.head.depth + 0.5;
+  const useDittoDefaultMouth = faceStyle === "ditto" && (mm === "closed" || mm === "smile");
+
+  if (mouthVisible && (useDittoDefaultMouth || mm !== "closed")) {
+    const mVis = Math.min(1, Math.max(0.55, (mouthP.depth - proj.head.depth + 2.5) / 13));
     let mx = mouthP.x;
     let my = mouthP.y;
     if (eyeLVis && eyeRVis) {
-      const downX = -Math.sin(faceRoll);
-      const downY = Math.cos(faceRoll);
-      mx = (eyeLP.x + eyeRP.x) * 0.5 + downX * 4.7 * s;
-      my = (eyeLP.y + eyeRP.y) * 0.5 + downY * 4.7 * s;
+      mx = (eyeL.x + eyeR.x) * 0.5 + downX * 4.6 * s;
+      my = (eyeL.y + eyeR.y) * 0.5 + downY * 4.6 * s;
     } else {
       mx = proj.head.x + (mouthP.x - proj.head.x) * 0.78;
-      my = mouthP.y + 0.8 * s;
+      my = mouthP.y + 0.6 * s;
     }
 
     const mouthStroke = isCosmicRingEye ? coat.eyeStroke : coat.pupil;
@@ -1013,49 +1321,49 @@ export function drawCosmicCat(
     ctx.translate(mx, my);
     ctx.rotate(faceRoll);
 
-    if (showDittoMouth) {
+    if (useDittoDefaultMouth) {
       ctx.strokeStyle = mouthStroke;
-      ctx.lineWidth = 1.55 * s;
+      ctx.lineWidth = 1.6 * s;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(-4.6 * s * mVis, -0.5 * s);
-      ctx.quadraticCurveTo(0, 2.7 * s, 4.6 * s * mVis, -0.5 * s);
+      ctx.moveTo(-4.3 * s * mVis, -0.4 * s);
+      ctx.quadraticCurveTo(0, 2.5 * s, 4.3 * s * mVis, -0.4 * s);
       ctx.stroke();
     } else if (mm === "yawn") {
       ctx.fillStyle = coat.mouthDark;
       ctx.beginPath();
-      ctx.ellipse(0, 1.8 * s, 3.2 * s * mVis, 4.0 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 1.8 * s, 3.1 * s * mVis, 3.9 * s, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = coat.mouthFill;
       ctx.beginPath();
-      ctx.ellipse(0, 3.1 * s, 1.9 * s * mVis, 1.5 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 3.0 * s, 1.85 * s * mVis, 1.45 * s, 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (mm === "meow") {
       ctx.fillStyle = coat.mouthDark;
       ctx.beginPath();
-      ctx.ellipse(0, 1.8 * s, 1.9 * s * mVis, 1.55 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 1.75 * s, 1.85 * s * mVis, 1.5 * s, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = coat.mouthFill;
       ctx.beginPath();
-      ctx.ellipse(0, 2.25 * s, 1.2 * s * mVis, 0.8 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 2.2 * s, 1.15 * s * mVis, 0.78 * s, 0, 0, Math.PI * 2);
       ctx.fill();
-      drawCatW(ctx, 3.6 * s * mVis, 1.8 * s, mouthStroke, 1.35 * s);
+      drawCatW(ctx, 3.5 * s * mVis, 1.75 * s, mouthStroke, 1.35 * s);
     } else if (mm === "chomp") {
       ctx.fillStyle = coat.mouthDark;
       ctx.beginPath();
-      ctx.ellipse(0, 1.6 * s, 2.9 * s * mVis, 2.2 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 1.6 * s, 2.8 * s * mVis, 2.15 * s, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#FFFFFF";
       for (const side of [-1, 1]) {
-        const fx = side * 1.4 * s * mVis;
+        const fx = side * 1.35 * s * mVis;
         ctx.beginPath();
-        ctx.moveTo(fx - 0.7 * s * mVis, 0.1 * s);
-        ctx.lineTo(fx + 0.7 * s * mVis, 0.1 * s);
-        ctx.lineTo(fx, 1.8 * s);
+        ctx.moveTo(fx - 0.68 * s * mVis, 0.1 * s);
+        ctx.lineTo(fx + 0.68 * s * mVis, 0.1 * s);
+        ctx.lineTo(fx, 1.75 * s);
         ctx.closePath();
         ctx.fill();
       }
-      drawCatW(ctx, 3.7 * s * mVis, 1.5 * s, mouthStroke, 1.35 * s);
+      drawCatW(ctx, 3.6 * s * mVis, 1.5 * s, mouthStroke, 1.35 * s);
     } else if (mm === "gasp") {
       ctx.strokeStyle = mouthStroke;
       ctx.fillStyle = coat.mouthDark;
@@ -1065,7 +1373,7 @@ export function drawCosmicCat(
       ctx.fill();
       ctx.stroke();
     } else if (mm === "smile") {
-      drawCatW(ctx, 3.6 * s * mVis, 1.85 * s, mouthStroke, 1.4 * s);
+      drawCatW(ctx, 3.5 * s * mVis, 1.8 * s, mouthStroke, 1.4 * s);
     }
     ctx.restore();
   }

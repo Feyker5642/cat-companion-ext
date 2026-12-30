@@ -4,6 +4,7 @@ node_modules/
 
 # Visual QA captures & temporary outputs
 qa_proof/
+qa_proof_*/
 *.log
 *.tmp
 *.bak

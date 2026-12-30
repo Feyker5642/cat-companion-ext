@@ -1,15 +1,26 @@
-// 管什麼：8 款人氣真實斑紋貓咪花色、3D 跟隨程序化斑紋生成器、配件／耳眼規則與配方序列化（零 DOM 依賴）。
+// 管什麼：8 款人氣真實斑紋貓咪花色、柔和羽化 3D 胸腹漸層斑紋生成器、6 款眼型／配件／耳型規則與配方序列化（零 DOM 依賴）。
 // 誰呼叫：renderer.js、paintSystem.js、companionRuntime.js、塗裝工作室與 tests/core.test.mjs。
-// 關鍵數值：COATS 定義 8 款花色色票與斑紋類型；ACCESSORIES 支援 none / bow / glasses / halo / scarf。
+// 關鍵數值：COATS 定義 8 款花色；FACE_STYLES 定義 6 款眼型（star/ditto/sleepy/crescent/sparkle/cool）；ACCESSORIES 含 5 款配件。
 
 import { BODY_TYPES, MOOD_MODES } from "./rig.js";
-import { MATERIAL_IDS, normalizeMaterial } from "./materials.js";
+import { DEFAULT_MATERIAL_ID, MATERIAL_IDS, normalizeMaterial } from "./materials.js";
 
-export const APPEARANCE_VERSION = 2;
+export const APPEARANCE_VERSION = 3;
 export const DEFAULT_COAT_ID = "jerry_blue";
 export const EAR_STYLES = ["classic", "plump", "tall"];
-export const FACE_STYLES = ["star", "ditto"];
+export const FACE_STYLES = ["star", "ditto", "sleepy", "crescent", "sparkle", "cool"];
 export const ACCESSORIES = ["none", "bow", "glasses", "halo", "scarf"];
+
+export const FACE_STYLE_META = {
+  star: { id: "star", name: "經典亮眼", hint: "圓潤寶石眼＋大小雙高光" },
+  ditto: { id: "ditto", name: "呆萌豆豆", hint: "極簡治癒豆豆眼" },
+  sleepy: { id: "sleepy", name: "慵懶半瞇", hint: "溫柔微垂上眼皮" },
+  crescent: { id: "crescent", name: "笑彎月牙", hint: "飽滿開心彎月眼" },
+  sparkle: { id: "sparkle", name: "星星水汪", hint: "溫潤圓瞳＋細星芒" },
+  cool: { id: "cool", name: "微挑酷眼", hint: "優雅俐落貓眼角" },
+};
+
+export const FACE_STYLE_LIST = FACE_STYLES.map((id) => FACE_STYLE_META[id]);
 
 export const COAT_IDS = [
   "jerry_blue",
@@ -26,7 +37,7 @@ export const COATS = {
   jerry_blue: {
     id: "jerry_blue",
     name: "藍灰傑利",
-    tagline: "藍灰毛＋奶油淺灰肚肚＋琥珀金眼＋粉鼻（向傑利致敬）",
+    tagline: "藍灰毛＋柔霧暖淺胸毛＋琥珀金眼＋粉鼻（向傑利致敬）",
     pattern: "jerry_blue",
     swatch: "#6E7E91",
     fur: "#6E7E91",
@@ -34,7 +45,7 @@ export const COATS = {
     accent: "#556476",
     furRim: "#A8B7C9",
     furRimEnd: "rgba(168, 183, 201, 0)",
-    furShade: "rgba(46, 56, 70, 0.28)",
+    furShade: "rgba(46, 56, 70, 0.2)",
     innerStroke: "#384352",
     earInner: "#E8B6C0",
     nose: "#F29BA8",
@@ -55,7 +66,7 @@ export const COATS = {
   ginger_tabby: {
     id: "ginger_tabby",
     name: "橘白虎斑",
-    tagline: "暖橘毛＋額頭 M 虎斑＋條紋尾＋奶油白肚白襪",
+    tagline: "暖橘毛＋額頭 M 虎斑＋條紋尾＋奶油白胸毛小白襪",
     pattern: "ginger_tabby",
     swatch: "#EB8B38",
     fur: "#EB8B38",
@@ -63,7 +74,7 @@ export const COATS = {
     accent: "#B85314",
     furRim: "#FFD296",
     furRimEnd: "rgba(255, 210, 150, 0)",
-    furShade: "rgba(148, 64, 14, 0.26)",
+    furShade: "rgba(148, 64, 14, 0.2)",
     innerStroke: "#5E2B0D",
     earInner: "#FFC9B8",
     nose: "#F08C94",
@@ -92,7 +103,7 @@ export const COATS = {
     accent: "#26242C",
     furRim: "#FFFFFF",
     furRimEnd: "rgba(255, 255, 255, 0)",
-    furShade: "rgba(164, 148, 134, 0.24)",
+    furShade: "rgba(164, 148, 134, 0.18)",
     innerStroke: "#2D2832",
     earInner: "#F8B8C8",
     nose: "#F499AC",
@@ -121,7 +132,7 @@ export const COATS = {
     accent: "#2F3545",
     furRim: "#49546E",
     furRimEnd: "rgba(73, 84, 110, 0)",
-    furShade: "rgba(8, 10, 18, 0.14)",
+    furShade: "rgba(8, 10, 18, 0.12)",
     innerStroke: "#0C0E15",
     earInner: "#534B61",
     nose: "#F09CA8",
@@ -150,7 +161,7 @@ export const COATS = {
     accent: "#343B46",
     furRim: "#EEF2F7",
     furRimEnd: "rgba(238, 242, 247, 0)",
-    furShade: "rgba(62, 70, 84, 0.25)",
+    furShade: "rgba(62, 70, 84, 0.2)",
     innerStroke: "#2D333E",
     earInner: "#E4B8C4",
     nose: "#C77D84",
@@ -171,7 +182,7 @@ export const COATS = {
   siamese: {
     id: "siamese",
     name: "暹羅重點色",
-    tagline: "奶油象牙身＋焦糖黑臉罩／雙耳／尾尖／四爪＋冰藍眼",
+    tagline: "奶油象牙身＋焦糖黑臉罩／雙耳／尾尖／纖巧深爪＋冰藍眼",
     pattern: "siamese",
     swatch: "#F2E6D2",
     fur: "#F2E6D2",
@@ -179,7 +190,7 @@ export const COATS = {
     accent: "#36231B",
     furRim: "#FFFBF2",
     furRimEnd: "rgba(255, 251, 242, 0)",
-    furShade: "rgba(128, 96, 72, 0.22)",
+    furShade: "rgba(128, 96, 72, 0.16)",
     innerStroke: "#36231B",
     earInner: "#593F33",
     nose: "#36231B",
@@ -208,7 +219,7 @@ export const COATS = {
     accent: "#FFD84D",
     furRim: "#2D427A",
     furRimEnd: "rgba(45, 66, 122, 0)",
-    furShade: "rgba(4, 6, 14, 0.42)",
+    furShade: "rgba(4, 6, 14, 0.34)",
     innerStroke: "#090D18",
     earInner: "#3E3356",
     nose: "#3A314F",
@@ -237,7 +248,7 @@ export const COATS = {
     accent: "#FFC6D4",
     furRim: "#FFFFFF",
     furRimEnd: "rgba(255, 255, 255, 0)",
-    furShade: "rgba(196, 184, 172, 0.28)",
+    furShade: "rgba(182, 166, 150, 0.16)",
     innerStroke: "#323D54",
     earInner: "#FFC6D4",
     nose: "#F7A1B4",
@@ -298,7 +309,7 @@ export function deriveCustomCoat(furHex = "#6E7E91", accentHex = "#F5B841") {
   const rgb = hexToRgb(fur);
   const dark = relativeLuminance(rgb) < 0.42;
   const rimRgb = mixRgb(rgb, [255, 255, 255], dark ? 0.3 : 0.45);
-  const shadeRgb = mixRgb(rgb, [14, 20, 38], dark ? 0.42 : 0.25);
+  const shadeRgb = mixRgb(rgb, [14, 20, 38], dark ? 0.34 : 0.2);
   const strokeRgb = mixRgb(rgb, [14, 20, 40], dark ? 0.52 : 0.72);
   const earRgb = mixRgb(rgb, [255, 198, 212], dark ? 0.35 : 0.58);
 
@@ -313,7 +324,7 @@ export function deriveCustomCoat(furHex = "#6E7E91", accentHex = "#F5B841") {
     accent,
     furRim: rgbToHex(...rimRgb),
     furRimEnd: `rgba(${Math.round(rimRgb[0])}, ${Math.round(rimRgb[1])}, ${Math.round(rimRgb[2])}, 0)`,
-    furShade: `rgba(${Math.round(shadeRgb[0])}, ${Math.round(shadeRgb[1])}, ${Math.round(shadeRgb[2])}, ${dark ? 0.38 : 0.26})`,
+    furShade: `rgba(${Math.round(shadeRgb[0])}, ${Math.round(shadeRgb[1])}, ${Math.round(shadeRgb[2])}, ${dark ? 0.32 : 0.2})`,
     innerStroke: rgbToHex(...strokeRgb),
     earInner: rgbToHex(...earRgb),
     nose: dark ? "#F09CA8" : "#E88B9A",
@@ -353,7 +364,7 @@ export function createDefaultAppearance() {
     customFur: "#6E7E91",
     customAccent: "#F5B841",
     bodyType: "munchkin",
-    material: "plush",
+    material: DEFAULT_MATERIAL_ID,
     materialStrength: 0.55,
     earStyle: "classic",
     faceStyle: "star",
@@ -403,41 +414,55 @@ export function deserializeAppearance(input) {
   }
 }
 
-// --- 3D 骨骼跟隨程序化斑紋生成器（須於 sctx `source-atop` 內繪製，確保 360° 轉向立體跟隨不穿幫） ---
+// --- 3D 骨骼跟隨程序化斑紋生成器（柔和羽化漸層，徹底消除肚底硬邊與鏡像重影錯覺） ---
 
-function fillSoftOval(ctx, pt, rx, ry, color, rot = 0, soft = false) {
+function fillFeatheredPatch(ctx, pt, rx, ry, hexColor, peakAlpha = 0.78, rot = 0) {
+  if (!pt || rx <= 0.1 || ry <= 0.1) return;
+  const rgb = HEX_RE.test(hexColor) ? hexToRgb(hexColor) : [223, 228, 234];
   ctx.save();
   ctx.translate(pt.x, pt.y);
   ctx.rotate(rot);
-  if (soft) {
-    ctx.scale(1, ry / (rx || 1));
-    const g = ctx.createRadialGradient(0, 0, rx * 0.25, 0, 0, rx);
-    g.addColorStop(0, color);
-    g.addColorStop(0.72, color);
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+  g.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${peakAlpha.toFixed(3)})`);
+  g.addColorStop(0.42, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(peakAlpha * 0.74).toFixed(3)})`);
+  g.addColorStop(0.74, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(peakAlpha * 0.28).toFixed(3)})`);
+  g.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }
 
-function drawSock(ctx, root, paw, scale, color, ratio = 0.56) {
+function fillCrispOval(ctx, pt, rx, ry, color, rot = 0) {
+  ctx.save();
+  ctx.translate(pt.x, pt.y);
+  ctx.rotate(rot);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPawTipMitten(ctx, root, paw, scale, hexColor, ratio = 0.72, width = 7.4, alpha = 0.92) {
   const sx = root.x + (paw.x - root.x) * ratio;
   const sy = root.y + (paw.y - root.y) * ratio;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 10.2 * scale;
+  const rgb = HEX_RE.test(hexColor) ? hexToRgb(hexColor) : [245, 245, 245];
+  ctx.save();
+  const grad = ctx.createLinearGradient(sx, sy, paw.x, paw.y);
+  grad.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(alpha * 0.2).toFixed(3)})`);
+  grad.addColorStop(0.45, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha.toFixed(3)})`);
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = width * scale;
   ctx.lineCap = "round";
   ctx.beginPath();
   ctx.moveTo(sx, sy);
   ctx.lineTo(paw.x, paw.y);
   ctx.stroke();
+  ctx.restore();
 }
 
 function drawTailRings(ctx, tailPts, scale, color, startIdx = 1) {
@@ -529,157 +554,138 @@ export function drawCoatMarkings(sctx, L, proj, coat, scale, time, projectLocal)
   sctx.globalCompositeOperation = "source-atop";
 
   if (pat === "jerry_blue") {
-    // 藍灰傑利：奶油淺灰下巴嘴套、胸前圍兜與肚肚，腳尖微奶油白
-    const muzzle = p3({ x: pose.head.x + 12.5, y: pose.head.y + 7.2, z: 0 });
-    if (muzzle.depth >= L.head.depth - 3) {
-      fillSoftOval(sctx, muzzle, 11.5 * scale, 7.6 * scale, coat.secondary, 0, true);
+    // 藍灰傑利：順著胸頸弧度柔和羽化漸淡的單一暖淺胸毛（無雙雲團硬邊、絕不佔滿肚底造成鏡像倒影錯覺）
+    const muzzle = p3({ x: pose.head.x + 11.8, y: pose.head.y + 6.4, z: 0 });
+    if (muzzle.depth >= L.head.depth - 2.5) {
+      fillFeatheredPatch(sctx, muzzle, 8.8 * scale, 5.2 * scale, "#E8EDF3", 0.54);
     }
-    const bib = p3({ x: pose.chest.x + 6.5, y: pose.chest.y + 5.2, z: 0 });
-    const belly = p3({ x: pose.spine.x, y: pose.spine.y + 8.5, z: 0 });
-    fillSoftOval(sctx, bib, 11.2 * scale, 10.5 * scale, coat.secondary, 0, true);
-    fillSoftOval(sctx, belly, 12.8 * scale, 7.6 * scale, coat.secondary, 0, true);
-    // 頭頂極淡銀藍絨毛自然高光（柔和漸層不生硬邊）
+    const chestGlow = p3({ x: pose.chest.x + 5.6, y: pose.chest.y + 3.4, z: 0 });
+    if (chestGlow.depth >= L.chest.depth - 7) {
+      fillFeatheredPatch(sctx, chestGlow, 10.6 * scale, 10.4 * scale, "#E4E9F0", 0.68);
+    }
+    // 頭頂極淡銀藍絨毛自然高光
     const crown = p3({ x: pose.head.x, y: pose.head.y - 9.5, z: 0 });
-    sctx.save();
-    const cg = sctx.createRadialGradient(crown.x, crown.y, 1, crown.x, crown.y, 14 * scale);
-    cg.addColorStop(0, "rgba(222, 232, 244, 0.18)");
-    cg.addColorStop(1, "rgba(222, 232, 244, 0)");
-    sctx.fillStyle = cg;
-    sctx.beginPath();
-    sctx.arc(crown.x, crown.y, 14 * scale, 0, Math.PI * 2);
-    sctx.fill();
-    sctx.restore();
-    drawSock(sctx, L.shoulderFL, L.pawFL, scale, coat.secondary, 0.72);
-    drawSock(sctx, L.shoulderFR, L.pawFR, scale, coat.secondary, 0.72);
-    drawSock(sctx, L.hipBL, L.pawBL, scale, coat.secondary, 0.74);
-    drawSock(sctx, L.hipBR, L.pawBR, scale, coat.secondary, 0.74);
+    fillFeatheredPatch(sctx, crown, 13.5 * scale, 10.5 * scale, "#DCE6F2", 0.22);
+    // 細緻微霧淡灰小爪尖（不連成整條白肚邊）
+    drawPawTipMitten(sctx, L.shoulderFL, L.pawFL, scale, "#DCE2EA", 0.78, 6.4, 0.62);
+    drawPawTipMitten(sctx, L.shoulderFR, L.pawFR, scale, "#DCE2EA", 0.78, 6.4, 0.62);
+    drawPawTipMitten(sctx, L.hipBL, L.pawBL, scale, "#DCE2EA", 0.82, 6.2, 0.56);
+    drawPawTipMitten(sctx, L.hipBR, L.pawBR, scale, "#DCE2EA", 0.82, 6.2, 0.56);
   } else if (pat === "ginger_tabby") {
-    // 橘白虎斑：奶油白肚肚＋下巴＋四隻小白襪＋額頭 M 紋＋背脊與尾巴條紋
+    // 橘白虎斑：額頭 M 紋＋背脊虎斑＋環紋尾＋柔和羽化單一奶油暖胸＋精巧小白襪
     drawDorsalStripes(sctx, p3, pose, scale, coat.accent);
     drawTailRings(sctx, L.tail, scale, coat.accent, 1);
     drawForeheadM(sctx, p3, pose.head, L.head.depth, scale, coat.accent);
 
-    const muzzle = p3({ x: pose.head.x + 12.5, y: pose.head.y + 7.4, z: 0 });
-    if (muzzle.depth >= L.head.depth - 3) {
-      fillSoftOval(sctx, muzzle, 11.8 * scale, 7.5 * scale, coat.secondary, 0, true);
+    const muzzle = p3({ x: pose.head.x + 11.8, y: pose.head.y + 6.6, z: 0 });
+    if (muzzle.depth >= L.head.depth - 2.5) {
+      fillFeatheredPatch(sctx, muzzle, 9.2 * scale, 5.4 * scale, coat.secondary, 0.78);
     }
-    const bib = p3({ x: pose.chest.x + 6, y: pose.chest.y + 5.5, z: 0 });
-    const belly = p3({ x: pose.spine.x, y: pose.spine.y + 8.5, z: 0 });
-    fillSoftOval(sctx, bib, 11.8 * scale, 10.6 * scale, coat.secondary, 0, true);
-    fillSoftOval(sctx, belly, 13.5 * scale, 7.8 * scale, coat.secondary, 0, true);
-    drawSock(sctx, L.shoulderFL, L.pawFL, scale, coat.secondary, 0.56);
-    drawSock(sctx, L.shoulderFR, L.pawFR, scale, coat.secondary, 0.56);
-    drawSock(sctx, L.hipBL, L.pawBL, scale, coat.secondary, 0.58);
-    drawSock(sctx, L.hipBR, L.pawBR, scale, coat.secondary, 0.58);
+    const chestGlow = p3({ x: pose.chest.x + 5.8, y: pose.chest.y + 3.8, z: 0 });
+    if (chestGlow.depth >= L.chest.depth - 7) {
+      fillFeatheredPatch(sctx, chestGlow, 11.0 * scale, 11.2 * scale, coat.secondary, 0.84);
+    }
+    drawPawTipMitten(sctx, L.shoulderFL, L.pawFL, scale, coat.secondary, 0.7, 7.2, 0.92);
+    drawPawTipMitten(sctx, L.shoulderFR, L.pawFR, scale, coat.secondary, 0.7, 7.2, 0.92);
+    drawPawTipMitten(sctx, L.hipBL, L.pawBL, scale, coat.secondary, 0.74, 7.0, 0.9);
+    drawPawTipMitten(sctx, L.hipBR, L.pawBR, scale, coat.secondary, 0.74, 7.0, 0.9);
   } else if (pat === "calico") {
-    // 三花貓：3D 左右不對稱焦糖橘斑與炭黑斑，隨 360° 轉向自然立體旋轉
+    // 三花貓：3D 左右不對稱焦糖橘斑與炭黑斑（落於頭耳、背肩與側臀，避免把下腹圍成硬圈）
     const orangePatches = [
-      { pt: { x: pose.head.x + 2, y: pose.head.y - 10, z: -9.5 }, rx: 14, ry: 12 },
-      { pt: { x: pose.earL.x, y: pose.earL.y + 6, z: pose.earL.z }, rx: 11, ry: 13 },
-      { pt: { x: pose.spine.x + 1, y: pose.spine.y - 3, z: 8.5 }, rx: 13.5, ry: 10.5 },
-      { pt: { x: pose.pelvis.x - 1, y: pose.pelvis.y - 5, z: -6 }, rx: 11, ry: 9.5 },
+      { pt: { x: pose.head.x + 2, y: pose.head.y - 10, z: -9.5 }, rx: 13.5, ry: 11.5 },
+      { pt: { x: pose.earL.x, y: pose.earL.y + 6, z: pose.earL.z }, rx: 10.5, ry: 12.5 },
+      { pt: { x: pose.spine.x + 1, y: pose.spine.y - 4.5, z: 8.5 }, rx: 12.5, ry: 9.8 },
+      { pt: { x: pose.pelvis.x - 1, y: pose.pelvis.y - 5.5, z: -6.5 }, rx: 10.5, ry: 8.8 },
     ];
     const blackPatches = [
-      { pt: { x: pose.head.x + 2, y: pose.head.y - 9, z: 9.8 }, rx: 13.5, ry: 11.5 },
-      { pt: { x: pose.earR.x, y: pose.earR.y + 6, z: pose.earR.z }, rx: 11, ry: 13 },
-      { pt: { x: pose.chest.x - 2, y: pose.chest.y - 4, z: -8.5 }, rx: 12.5, ry: 10 },
-      { pt: { x: pose.pelvis.x - 2, y: pose.pelvis.y - 2, z: 7.5 }, rx: 11.5, ry: 9.5 },
+      { pt: { x: pose.head.x + 2, y: pose.head.y - 9, z: 9.8 }, rx: 13.0, ry: 11.0 },
+      { pt: { x: pose.earR.x, y: pose.earR.y + 6, z: pose.earR.z }, rx: 10.5, ry: 12.5 },
+      { pt: { x: pose.chest.x - 2, y: pose.chest.y - 5.5, z: -8.5 }, rx: 11.5, ry: 9.2 },
+      { pt: { x: pose.pelvis.x - 2, y: pose.pelvis.y - 4.0, z: 7.5 }, rx: 10.8, ry: 8.8 },
     ];
     for (const patch of orangePatches) {
       const q = p3(patch.pt);
       if (q.depth >= L.spine.depth - 14) {
-        fillSoftOval(sctx, q, patch.rx * scale, patch.ry * scale, coat.secondary);
+        fillCrispOval(sctx, q, patch.rx * scale, patch.ry * scale, coat.secondary);
       }
     }
     for (const patch of blackPatches) {
       const q = p3(patch.pt);
       if (q.depth >= L.spine.depth - 14) {
-        fillSoftOval(sctx, q, patch.rx * scale, patch.ry * scale, coat.accent);
+        fillCrispOval(sctx, q, patch.rx * scale, patch.ry * scale, coat.accent);
       }
     }
-    // 三花尾巴：橘黑雙色分段斑
-    fillSoftOval(sctx, L.tail[2], 7.5 * scale, 7.5 * scale, coat.secondary);
-    fillSoftOval(sctx, L.tail[3], 6.5 * scale, 6.5 * scale, coat.accent);
-    fillSoftOval(sctx, L.tail[4], 5.5 * scale, 5.5 * scale, coat.accent);
+    fillCrispOval(sctx, L.tail[2], 7.5 * scale, 7.5 * scale, coat.secondary);
+    fillCrispOval(sctx, L.tail[3], 6.5 * scale, 6.5 * scale, coat.accent);
+    fillCrispOval(sctx, L.tail[4], 5.5 * scale, 5.5 * scale, coat.accent);
   } else if (pat === "tuxedo") {
-    // 賓士貓：經典倒 V 雪白口罩＋亮白領胸圍兜＋四隻小白襪（高對比不發灰）
-    const noseTop = p3({ x: pose.head.x + 16.2, y: pose.head.y - 1.2, z: 0 });
-    const cheekL = p3({ x: pose.head.x + 8.5, y: pose.head.y + 13.8, z: -13.5 });
-    const cheekR = p3({ x: pose.head.x + 8.5, y: pose.head.y + 13.8, z: 13.5 });
-    const chin = p3({ x: pose.head.x + 14.8, y: pose.head.y + 17.0, z: 0 });
-    if (noseTop.depth >= L.head.depth - 2.5) {
+    // 賓士貓：經典倒 V 雪白口罩＋優雅俐落單片白領胸圍兜（移除多餘肚底白球，避免雙團鏡像錯覺）＋精巧白襪
+    const noseTop = p3({ x: pose.head.x + 15.0, y: pose.head.y - 0.6, z: 0 });
+    const cheekL = p3({ x: pose.head.x + 8.5, y: pose.head.y + 13.0, z: -12.2 });
+    const cheekR = p3({ x: pose.head.x + 8.5, y: pose.head.y + 13.0, z: 12.2 });
+    const chin = p3({ x: pose.head.x + 13.8, y: pose.head.y + 15.8, z: 0 });
+    if (noseTop.depth >= L.head.depth - 2.0) {
       sctx.fillStyle = coat.secondary;
       sctx.beginPath();
       sctx.moveTo(noseTop.x, noseTop.y);
       sctx.quadraticCurveTo((noseTop.x + cheekR.x) * 0.48, (noseTop.y + cheekR.y) * 0.52, cheekR.x, cheekR.y);
-      sctx.quadraticCurveTo(chin.x, chin.y + 2.5 * scale, cheekL.x, cheekL.y);
+      sctx.quadraticCurveTo(chin.x, chin.y + 2.2 * scale, cheekL.x, cheekL.y);
       sctx.quadraticCurveTo((noseTop.x + cheekL.x) * 0.48, (noseTop.y + cheekL.y) * 0.52, noseTop.x, noseTop.y);
       sctx.closePath();
       sctx.fill();
     }
-    const bib = p3({ x: pose.chest.x + 7.2, y: pose.chest.y + 4.8, z: 0 });
-    if (bib.depth >= L.chest.depth - 8) {
-      fillSoftOval(sctx, bib, 12.6 * scale, 13.4 * scale, coat.secondary);
+    const bib = p3({ x: pose.chest.x + 6.8, y: pose.chest.y + 4.0, z: 0 });
+    if (bib.depth >= L.chest.depth - 6.5) {
+      fillFeatheredPatch(sctx, bib, 10.6 * scale, 11.4 * scale, coat.secondary, 0.96);
     }
-    const belly = p3({ x: pose.spine.x + 1, y: pose.spine.y + 9.2, z: 0 });
-    fillSoftOval(sctx, belly, 11.2 * scale, 7.2 * scale, coat.secondary);
-    drawSock(sctx, L.shoulderFL, L.pawFL, scale, coat.secondary, 0.52);
-    drawSock(sctx, L.shoulderFR, L.pawFR, scale, coat.secondary, 0.52);
-    drawSock(sctx, L.hipBL, L.pawBL, scale, coat.secondary, 0.54);
-    drawSock(sctx, L.hipBR, L.pawBR, scale, coat.secondary, 0.54);
+    drawPawTipMitten(sctx, L.shoulderFL, L.pawFL, scale, coat.secondary, 0.68, 7.2, 0.96);
+    drawPawTipMitten(sctx, L.shoulderFR, L.pawFR, scale, coat.secondary, 0.68, 7.2, 0.96);
+    drawPawTipMitten(sctx, L.hipBL, L.pawBL, scale, coat.secondary, 0.72, 7.0, 0.94);
+    drawPawTipMitten(sctx, L.hipBR, L.pawBR, scale, coat.secondary, 0.72, 7.0, 0.94);
   } else if (pat === "silver_tabby") {
     // 美短銀虎斑：額頭 M 紋＋背脊條紋＋經典兩側牛眼旋渦＋環紋尾巴
     drawDorsalStripes(sctx, p3, pose, scale, coat.accent);
     drawForeheadM(sctx, p3, pose.head, L.head.depth, scale, coat.accent);
     drawTailRings(sctx, L.tail, scale, coat.accent, 1);
     for (const side of [-1, 1]) {
-      const swirl = p3({ x: pose.spine.x - 1, y: pose.spine.y + 1, z: side * 10.5 });
+      const swirl = p3({ x: pose.spine.x - 1, y: pose.spine.y + 0.2, z: side * 10.5 });
       if (swirl.depth >= L.spine.depth - 2) {
         sctx.save();
         sctx.strokeStyle = coat.accent;
-        sctx.lineWidth = 2.4 * scale;
+        sctx.lineWidth = 2.3 * scale;
         sctx.beginPath();
-        sctx.ellipse(swirl.x, swirl.y, 7.2 * scale, 5.4 * scale, side * 0.2, 0, Math.PI * 1.75);
+        sctx.ellipse(swirl.x, swirl.y, 7.0 * scale, 5.2 * scale, side * 0.2, 0, Math.PI * 1.75);
         sctx.stroke();
         sctx.beginPath();
-        sctx.ellipse(swirl.x, swirl.y, 3.2 * scale, 2.3 * scale, 0, 0, Math.PI * 2);
+        sctx.ellipse(swirl.x, swirl.y, 3.1 * scale, 2.2 * scale, 0, 0, Math.PI * 2);
         sctx.stroke();
         sctx.restore();
       }
     }
-    const chin = p3({ x: pose.head.x + 13, y: pose.head.y + 7.5, z: 0 });
+    const chin = p3({ x: pose.head.x + 12.2, y: pose.head.y + 6.8, z: 0 });
     if (chin.depth >= L.head.depth - 2) {
-      fillSoftOval(sctx, chin, 9.5 * scale, 5.8 * scale, coat.secondary, 0, true);
+      fillFeatheredPatch(sctx, chin, 8.8 * scale, 5.2 * scale, coat.secondary, 0.68);
     }
   } else if (pat === "siamese") {
-    // 暹羅重點色：焦糖黑雙耳、經典菱形臉罩（精準鎖在眼鼻周圍）、精巧四黑爪與漸層深尾尖，保留乾淨奶油象牙軀幹
+    // 暹羅重點色：柔霧焦糖黑雙耳、菱形臉罩、纖巧漸層黑小襪（取代粗圓黑點）與漸層深尾尖
     const earLSpot = p3({ x: pose.earL.x, y: pose.earL.y + 4.5, z: pose.earL.z });
     const earRSpot = p3({ x: pose.earR.x, y: pose.earR.y + 4.5, z: pose.earR.z });
-    fillSoftOval(sctx, earLSpot, 10.5 * scale, 13.5 * scale, coat.accent, 0, true);
-    fillSoftOval(sctx, earRSpot, 10.5 * scale, 13.5 * scale, coat.accent, 0, true);
+    fillFeatheredPatch(sctx, earLSpot, 11.0 * scale, 14.0 * scale, coat.accent, 0.94);
+    fillFeatheredPatch(sctx, earRSpot, 11.0 * scale, 14.0 * scale, coat.accent, 0.94);
 
-    const mask = p3({ x: pose.head.x + 15.2, y: pose.head.y + 1.5, z: 0 });
-    if (mask.depth >= L.head.depth - 2.5) {
-      fillSoftOval(sctx, mask, 14.2 * scale, 10.8 * scale, coat.accent, 0, true);
+    const mask = p3({ x: pose.head.x + 14.0, y: pose.head.y + 1.2, z: 0 });
+    if (mask.depth >= L.head.depth - 2.2) {
+      fillFeatheredPatch(sctx, mask, 13.8 * scale, 10.2 * scale, coat.accent, 0.94);
     }
-    const drawPointPaw = (root, paw) => {
-      const mx = root.x + (paw.x - root.x) * 0.72;
-      const my = root.y + (paw.y - root.y) * 0.72;
-      fillSoftOval(sctx, { x: mx, y: my }, 5.6 * scale, 5.2 * scale, coat.secondary, 0, true);
-      fillSoftOval(sctx, paw, 5.4 * scale, 4.8 * scale, coat.accent, 0, true);
-    };
-    drawPointPaw(L.shoulderFL, L.pawFL);
-    drawPointPaw(L.shoulderFR, L.pawFR);
-    drawPointPaw(L.hipBL, L.pawBL);
-    drawPointPaw(L.hipBR, L.pawBR);
+    drawPawTipMitten(sctx, L.shoulderFL, L.pawFL, scale, coat.accent, 0.54, 6.8, 0.84);
+    drawPawTipMitten(sctx, L.shoulderFR, L.pawFR, scale, coat.accent, 0.54, 6.8, 0.84);
+    drawPawTipMitten(sctx, L.hipBL, L.pawBL, scale, coat.accent, 0.6, 6.4, 0.78);
+    drawPawTipMitten(sctx, L.hipBR, L.pawBR, scale, coat.accent, 0.6, 6.4, 0.78);
     for (let i = 1; i < L.tail.length; i += 1) {
       const ratio = i / (L.tail.length - 1);
-      sctx.globalAlpha = 0.48 + ratio * 0.52;
-      fillSoftOval(sctx, L.tail[i], (7.4 - i * 0.5) * scale, (7.4 - i * 0.5) * scale, coat.accent, 0, true);
+      fillFeatheredPatch(sctx, L.tail[i], (7.8 - i * 0.45) * scale, (7.8 - i * 0.45) * scale, coat.accent, 0.46 + ratio * 0.52);
     }
-    sctx.globalAlpha = 1;
   } else if (pat === "cosmic_black") {
-    // 宇宙黑貓：保留原版招牌銀河星塵微光點綴
     const stars = [
       [L.pelvis.x - 3 * scale, L.pelvis.y - 2 * scale, 2.8, 0.4, coat.starMain],
       [L.spine.x + 2 * scale, L.spine.y - 3 * scale, 2.0, 2.1, coat.starAlt],
@@ -691,12 +697,11 @@ export function drawCoatMarkings(sctx, L, proj, coat, scale, time, projectLocal)
     }
     sctx.globalAlpha = 1;
   } else if (pat === "cream_white") {
-    // 奶油白貓：極柔暖杏奶暈染，讓純白毛色仍有溫潤奶泡層次
     const warmSpine = p3({ x: pose.spine.x, y: pose.spine.y - 5, z: 0 });
-    fillSoftOval(sctx, warmSpine, 18 * scale, 10 * scale, "rgba(255, 236, 212, 0.42)", 0, true);
-    const cheekGlow = p3({ x: pose.head.x + 12, y: pose.head.y + 5, z: 0 });
+    fillFeatheredPatch(sctx, warmSpine, 17 * scale, 9.5 * scale, "#FFECD4", 0.42);
+    const cheekGlow = p3({ x: pose.head.x + 11.5, y: pose.head.y + 4.8, z: 0 });
     if (cheekGlow.depth >= L.head.depth - 2) {
-      fillSoftOval(sctx, cheekGlow, 12 * scale, 7 * scale, "rgba(255, 224, 232, 0.25)", 0, true);
+      fillFeatheredPatch(sctx, cheekGlow, 10.5 * scale, 6.0 * scale, "#FFE0E8", 0.24);
     }
   }
 

@@ -43,8 +43,8 @@ export function normalizeStudioAppearance(raw = {}) {
   const mapped = {
     ...src,
     coat: src.coat ?? src.coatId ?? "jerry_blue",
-    material: src.material ?? src.materialId ?? "plush",
-    materialStrength: src.materialStrength ?? 0.72,
+    material: src.material ?? src.materialId ?? "short_fur",
+    materialStrength: src.materialStrength ?? 0.55,
   };
   const core = normalizeAppearance(mapped);
   return {
@@ -99,8 +99,8 @@ export function createDefaultState() {
       ...base,
       coat: "jerry_blue",
       bodyType: "munchkin",
-      material: "plush",
-      materialStrength: 0.72,
+      material: "short_fur",
+      materialStrength: 0.55,
       earStyle: "classic",
       faceStyle: "star",
       accessory: "none",

@@ -31,7 +31,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, "..");
 const DIST_EXT = path.join(ROOT, "dist", "extension");
 const DIST_WEB = path.join(ROOT, "dist", "web");
-const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.0.0.zip");
+const ZIP_PATH = path.join(ROOT, "dist", "cat-companion-ext-v1.1.0.zip");
 
 let passed = 0;
 let failed = 0;
@@ -110,6 +110,7 @@ await test("dist/extension/manifest.json 合法 MV3、權限嚴格僅含 ['stora
   const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 
   assert.equal(m.manifest_version, 3);
+  assert.equal(m.version, "1.1.0", "manifest version 須為 1.1.0");
   assert.deepEqual(m.permissions, ["storage"], "permissions 必須嚴格只含 ['storage']");
   assert.equal(m.host_permissions, undefined, "禁止申請 host_permissions");
   assert.equal(m.optional_permissions, undefined, "禁止申請多餘 optional_permissions");
@@ -220,8 +221,8 @@ await test("dist/web/index.html 與所有引用資源完整存在", () => {
   }
 });
 
-await test("dist/cat-companion-ext-v1.0.0.zip 可無損解壓、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
-  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.0.0.zip");
+await test("dist/cat-companion-ext-v1.1.0.zip 可無損解壓、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {
+  assert.ok(fs.existsSync(ZIP_PATH), "缺少 dist/cat-companion-ext-v1.1.0.zip");
   const zipBuf = fs.readFileSync(ZIP_PATH);
   const extracted = parseAndExtractZip(zipBuf);
   assert.ok(extracted.has("manifest.json"), "ZIP 根目錄必須直接為 manifest.json");
@@ -247,8 +248,8 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
   assert.equal(def.scale, 1.0);
   assert.equal(def.appearance.coat, "jerry_blue");
   assert.equal(def.appearance.bodyType, "munchkin");
-  assert.equal(def.appearance.material, "plush");
-  assert.equal(def.appearance.materialStrength, 0.72);
+  assert.equal(def.appearance.material, "short_fur");
+  assert.equal(def.appearance.materialStrength, 0.55);
   assert.equal(def.appearance.name, "傑利");
 
   // 別名正規化：coatId / materialId
@@ -317,7 +318,7 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
       await saveSlot({
         id: null,
         name: `貓咪${i}`,
-        appearance: { coat: "calico", bodyType: "munchkin", material: "velvet" },
+        appearance: { coat: "calico", bodyType: "munchkin", material: "long_fur", faceStyle: "sparkle" },
         paintData: paintRle,
       });
     }
@@ -332,7 +333,7 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
     const afterDel = await deleteSlot(firstSlotId);
     assert.equal(afterDel.savedSlots.length, MAX_SLOTS - 1);
 
-    // 配方匯出／匯入往返
+    // 配方匯出／匯入往返（含新版 6 眼型與長毛質感）
     const bundleText = exportRecipeBundle({
       name: "藍灰傑利特調",
       appearance: afterApply.appearance,
@@ -341,7 +342,8 @@ await test("預設值為藍灰曼赤肯傑利、支援別名正規化、6 槽位
     const imported = importRecipeBundle(bundleText);
     assert.equal(imported.ok, true);
     assert.equal(imported.name, "藍灰傑利特調");
-    assert.equal(imported.appearance.material, "velvet");
+    assert.equal(imported.appearance.material, "long_fur");
+    assert.equal(imported.appearance.faceStyle, "sparkle");
     assert.equal(imported.paintData?.format, "rle");
 
     unsubState();

@@ -44,8 +44,8 @@ import {
   getViewTemplate,
   parseColorToRgba,
 } from "../src/core/paintSystem.js";
-import { MATERIALS, MATERIAL_IDS, MATERIAL_LIST, isValidMaterial, normalizeMaterial } from "../src/core/materials.js";
-import { drawCosmicCat, isCatInsideBoxLayer, renderStage } from "../src/core/renderer.js";
+import { MATERIALS, MATERIAL_IDS, MATERIAL_LIST, getTailFurScale, isValidMaterial, normalizeMaterial } from "../src/core/materials.js";
+import { computeBalancedEyeGeometry, drawCosmicCat, isCatInsideBoxLayer, renderStage } from "../src/core/renderer.js";
 import {
   DEFAULT_HIDDEN_DOMAINS,
   SCALE_MAX,
@@ -483,10 +483,10 @@ test("360° 任意角度四視圖權重混合：所有權重非負且總和恆�
   assert.ok(Math.abs(diag.weights.front - 0.5) < 1e-12 && Math.abs(diag.weights.right - 0.5) < 1e-12);
 });
 
-console.log("\n=== [4] 5 種材質 ID 與配件／耳型／眼型合法性 ===");
+console.log("\n=== [4] 5 種毛長與材質 ID（含舊版相容）、6 款眼型球面平衡與配件合法性 ===");
 
-test("5 種材質（plush/velvet/stardust/knit/sticker）與配件選項完整驗證", () => {
-  assert.deepEqual(MATERIAL_IDS, ["plush", "velvet", "stardust", "knit", "sticker"]);
+test("5 種毛長與質感（short_fur/fluffy/long_fur/stardust/knit）、舊值向後相容與 6 款眼型完整驗證", () => {
+  assert.deepEqual(MATERIAL_IDS, ["short_fur", "fluffy", "long_fur", "stardust", "knit"]);
   assert.equal(MATERIAL_LIST.length, 5);
   for (const id of MATERIAL_IDS) {
     assert.equal(isValidMaterial(id), true);
@@ -496,12 +496,54 @@ test("5 種材質（plush/velvet/stardust/knit/sticker）與配件選項完整�
     assert.equal(norm.strength, 0.8);
   }
   assert.equal(isValidMaterial("metal"), false);
-  assert.equal(normalizeMaterial("invalid", 5).id, "plush");
-  assert.equal(normalizeMaterial("plush", 5).strength, 1);
+  // 舊版配方相容映射：plush/sticker → short_fur、velvet → fluffy
+  assert.equal(normalizeMaterial("plush", 0.6).id, "short_fur");
+  assert.equal(normalizeMaterial("sticker", 0.4).id, "short_fur");
+  assert.equal(normalizeMaterial("velvet", 0.7).id, "fluffy");
+  assert.equal(normalizeMaterial("invalid", 5).id, "short_fur");
+  assert.equal(normalizeMaterial("short_fur", 5).strength, 1);
+
+  // 蓬鬆長毛尾巴倍率顯著大於短毛（約 1.4x–1.55x），毛茸茸居中
+  assert.equal(getTailFurScale("short_fur", 0.8), 1);
+  assert.ok(getTailFurScale("fluffy", 0.8) > 1.15);
+  assert.ok(getTailFurScale("long_fur", 0.8) >= 1.45);
 
   assert.deepEqual(EAR_STYLES, ["classic", "plump", "tall"]);
-  assert.deepEqual(FACE_STYLES, ["star", "ditto"]);
+  assert.deepEqual(FACE_STYLES, ["star", "ditto", "sleepy", "crescent", "sparkle", "cool"]);
   assert.deepEqual(ACCESSORIES, ["none", "bow", "glasses", "halo", "scarf"]);
+});
+
+test("球面透視雙眼平衡約束：0°/30°/45°/90° 雙眼垂直等高、水平比例均衡、絕不超出臉頰邊緣", () => {
+  const angles = [
+    { deg: 90, yaw: Math.PI * 0.5, expectBoth: true },
+    { deg: 45, yaw: Math.PI * 0.25, expectBoth: true },
+    { deg: 30, yaw: Math.PI / 6, expectBoth: true },
+    { deg: 0, yaw: 0, expectBoth: false },
+  ];
+  for (const a of angles) {
+    const proj = projectPose("idle", 0.18, a.yaw, 200, 220, 1.8, 1, 1, 0, "munchkin");
+    const earMidX = (proj.earL.x + proj.earR.x) * 0.5;
+    const earMidY = (proj.earL.y + proj.earR.y) * 0.5;
+    const dx = earMidX - proj.head.x;
+    const dy = earMidY - proj.head.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const headFrame = { upX: dx / len, upY: dy / len, earDist: len, rollAngle: Math.atan2(dx / len, -dy / len) };
+    const geom = computeBalancedEyeGeometry(proj, headFrame, false);
+
+    assert.equal(geom.left.ry, geom.right.ry, `${a.deg}° 左右眼垂直高度必須完全一致`);
+    if (a.expectBoth) {
+      assert.equal(geom.left.visible && geom.right.visible, true, `${a.deg}° 雙眼皆應可見`);
+      const ratio = Math.min(geom.left.rx, geom.right.rx) / Math.max(geom.left.rx, geom.right.rx);
+      assert.ok(ratio >= 0.82, `${a.deg}° 遠近眼寬度比應 >= 0.82 保持視覺平衡，實得 ${ratio.toFixed(3)}`);
+      assert.ok(geom.left.headEdgeMargin >= 2.0 * proj.scale, `${a.deg}° 左眼距臉頰邊界應保留安全餘裕`);
+      assert.ok(geom.right.headEdgeMargin >= 2.0 * proj.scale, `${a.deg}° 右眼距臉頰邊界應保留安全餘裕`);
+    } else {
+      assert.equal(geom.left.visible, false, "0° 正側面遠側眼應隱藏");
+      assert.equal(geom.right.visible, true, "0° 正側面近側眼應清晰可見");
+      assert.ok(geom.right.wScale >= 0.85, `0° 正側面眼睛寬度不應過窄，實得 ${geom.right.wScale.toFixed(3)}`);
+      assert.ok(geom.right.headEdgeMargin >= 2.0 * proj.scale, "0° 正側面眼睛不可貼出臉頰外緣");
+    }
+  }
 });
 
 console.log("\n=== [5] 視訊會議自動隱身網域比對與浮層控制 ===");

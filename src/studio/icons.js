@@ -1,10 +1,24 @@
-// 管什麼：工作室與彈窗共用之精簡線條 SVG 圖示工廠（0 外部字型、0 裝飾 Emoji、符合 MV3 嚴格 CSP）。
+// 管什麼：工作室與彈窗共用之精簡線條 SVG 圖示工廠＋6 款眼型視覺小圖示（0 外部字型、0 裝飾 Emoji、符合 MV3 嚴格 CSP）。
 // 誰呼叫：studioApp.js、popup.js、webApp.js、colorPicker.js。
-// 關鍵數值：VIEWBOX 固定 20×20，筆畫寬度 1.65，圓頭圓角一致對齊 20px 圖示槽。
+// 關鍵數值：VIEWBOX 固定 20×20（眼型圖示為 32×16），筆畫寬度 1.65，圓頭圓角一致對齊圖示槽。
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const ICON_PATHS = {
+  // 頂部三模式分頁圖示
+  style: [
+    ["path", { d: "M10 3.2l1.4 4.1 4.1 1.4-4.1 1.4L10 14.2l-1.4-4.1-4.1-1.4 4.1-1.4z" }],
+    ["path", { d: "M15.4 12.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z" }],
+  ],
+  paint: [
+    ["path", { d: "M14.2 3.8l2 2-7.6 7.6c-.8.8-2 1.2-3.2 1.2l-.9.1.1-.9c0-1.2.4-2.4 1.2-3.2z" }],
+    ["path", { d: "M11.8 6.2l2 2" }],
+    ["path", { d: "M4 16.5h12" }],
+  ],
+  collection: [
+    ["path", { d: "M5 4.2h10a1.4 1.4 0 0 1 1.4 1.4v10.8L10 13.2l-6.4 3.2V5.6A1.4 1.4 0 0 1 5 4.2z" }],
+  ],
+
   // 6 種畫筆
   fur: [
     ["path", { d: "M4 15.5c2.2-1 4.2-3 5.8-5.6 1.5-2.4 3.4-4.2 5.7-5.4-0.6 2.8-2 5.2-4 7.2-1.8 1.8-4.2 3.2-7.5 3.8z" }],
@@ -165,6 +179,15 @@ const ICON_PATHS = {
   ],
 };
 
+function addSvgEl(svg, tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  svg.appendChild(el);
+  return el;
+}
+
 export function createIcon(name, size = 16, className = "ico") {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 20 20");
@@ -180,11 +203,106 @@ export function createIcon(name, size = 16, className = "ico") {
 
   const shapes = ICON_PATHS[name] || ICON_PATHS.solid;
   for (const [tag, attrs] of shapes) {
-    const el = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      el.setAttribute(k, String(v));
+    addSvgEl(svg, tag, attrs);
+  }
+  return svg;
+}
+
+// 6 款眼型視覺化小圖示（雙眼比例直覺一目了然，用於工作室與 Popup 眼型鈕）
+export function createEyeStyleIcon(faceStyle, width = 32, className = "eye-ico") {
+  const height = Math.round(width * 0.5);
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 32 16");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  if (className) svg.setAttribute("class", className);
+
+  const centers = [8.5, 23.5];
+
+  if (faceStyle === "ditto") {
+    for (const cx of centers) {
+      addSvgEl(svg, "circle", { cx, cy: 7.2, r: 2.3, fill: "currentColor" });
     }
-    svg.appendChild(el);
+    addSvgEl(svg, "path", {
+      d: "M12.2 11.4Q16 14 19.8 11.4",
+      stroke: "currentColor",
+      "stroke-width": 1.55,
+      "stroke-linecap": "round",
+    });
+    return svg;
+  }
+
+  if (faceStyle === "sleepy") {
+    for (const cx of centers) {
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.1} 7.2A4.1 4.4 0 0 0 ${cx + 4.1} 7.2Z`,
+        fill: "#F2A93B",
+        stroke: "currentColor",
+        "stroke-width": 0.9,
+      });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.8, rx: 1.5, ry: 2.1, fill: "currentColor" });
+      addSvgEl(svg, "circle", { cx: cx - 1.2, cy: 8.3, r: 0.75, fill: "#FFFFFF" });
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.8} 6.9Q${cx} 7.9 ${cx + 4.8} 6.9`,
+        stroke: "currentColor",
+        "stroke-width": 1.85,
+        "stroke-linecap": "round",
+      });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "crescent") {
+    for (const cx of centers) {
+      addSvgEl(svg, "path", {
+        d: `M${cx - 4.6} 10.6Q${cx} 3.2 ${cx + 4.6} 10.6Q${cx + 3.1} 11.2 ${cx + 2.4} 10.3Q${cx} 6.4 ${cx - 2.4} 10.3Q${cx - 3.1} 11.2 ${cx - 4.6} 10.6Z`,
+        fill: "currentColor",
+      });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "sparkle") {
+    for (const cx of centers) {
+      addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.3, ry: 4.8, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 2.5, ry: 3.0, fill: "currentColor" });
+      addSvgEl(svg, "path", {
+        d: `M${cx - 1.2} 4.2L${cx - 0.7} 5.9L${cx + 1.0} 6.4L${cx - 0.7} 6.9L${cx - 1.2} 8.6L${cx - 1.7} 6.9L${cx - 3.4} 6.4L${cx - 1.7} 5.9Z`,
+        fill: "#FFFFFF",
+      });
+      addSvgEl(svg, "circle", { cx: cx + 1.5, cy: 10.1, r: 0.75, fill: "#FFFFFF" });
+    }
+    return svg;
+  }
+
+  if (faceStyle === "cool") {
+    for (const [cx, dir] of [[8.5, -1], [23.5, 1]]) {
+      const tipX = cx + dir * 5.4;
+      const inX = cx - dir * 3.8;
+      addSvgEl(svg, "path", {
+        d: `M${inX} 9.2Q${cx} 3.6 ${cx + dir * 4.4} 6.6Q${cx} 12.2 ${inX} 9.2Z`,
+        fill: "#F2A93B",
+      });
+      addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.25, ry: 2.8, fill: "currentColor" });
+      addSvgEl(svg, "circle", { cx: cx - dir * 0.9, cy: 6.8, r: 0.85, fill: "#FFFFFF" });
+      addSvgEl(svg, "path", {
+        d: `M${inX} 9.1Q${cx} 3.4 ${cx + dir * 4.3} 6.5L${tipX} 5.1`,
+        stroke: "currentColor",
+        "stroke-width": 1.75,
+        "stroke-linecap": "round",
+      });
+    }
+    return svg;
+  }
+
+  // 預設 classic star 亮眼
+  for (const cx of centers) {
+    addSvgEl(svg, "ellipse", { cx, cy: 8, rx: 4.1, ry: 4.7, fill: "#F2A93B", stroke: "currentColor", "stroke-width": 0.9 });
+    addSvgEl(svg, "ellipse", { cx, cy: 8.1, rx: 1.85, ry: 2.75, fill: "currentColor" });
+    addSvgEl(svg, "circle", { cx: cx - 1.15, cy: 6.1, r: 1.3, fill: "#FFFFFF" });
+    addSvgEl(svg, "circle", { cx: cx + 1.1, cy: 9.8, r: 0.6, fill: "#FFFFFF" });
   }
   return svg;
 }

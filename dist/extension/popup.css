@@ -131,7 +131,7 @@ summary:focus-visible {
 
 /* 區段間距（內緊外鬆，零分隔線） */
 .pop-section {
-  margin-top: 16px;
+  margin-top: 13px;
 }
 
 .pop-label-row,
@@ -140,11 +140,15 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
+}
+
+.pop-label-row--eye {
+  margin-top: 10px;
 }
 
 .pop-slider-row {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .pop-label {
@@ -241,6 +245,37 @@ summary:focus-visible {
 
 .pop-coat-btn.is-active {
   box-shadow: 0 0 0 2px var(--pop-bg), 0 0 0 4px var(--pop-accent);
+}
+
+/* 6 款眼型精巧視覺鈕（單排 6 欄） */
+.pop-face-row {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+
+.pop-face-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--pop-line);
+  background: var(--pop-surface);
+  color: var(--pop-ink);
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.pop-face-btn:hover {
+  background: var(--pop-subtle);
+}
+
+.pop-face-btn.is-active {
+  border-color: var(--pop-accent);
+  background: var(--pop-accent-soft);
+  box-shadow: 0 0 0 1px rgba(43, 92, 230, 0.2);
 }
 
 .pop-slots-row {

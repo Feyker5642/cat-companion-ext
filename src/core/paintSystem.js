@@ -1,4 +1,4 @@
-// 管什麼：2D 四視圖（front/back/left/right）256×256 塗色系統、6 種專業畫筆、對稱／油漆桶／吸管／30 步 Undo-Redo、4px 智能接縫外擴補色與 8 款花色底圖烘培。
+// 管什麼：2D 四視圖（front/back/left/right）256×256 塗色系統、圓滾滾萌貓塗色本輪廓、6 種專業畫筆、對稱／油漆桶／吸管／30 步 Undo-Redo、4px 智能接縫外擴補色與 8 款花色底圖烘培。
 // 誰呼叫：renderer.js、塗裝工作室 UI 與 tests/core.test.mjs（純 RGBA 像素緩衝實作，Node 與瀏覽器皆可 100% 實跑）。
 // 關鍵數值：PAINT_SIZE（256）、MAX_HISTORY（30）、SEAM_BLEED_RADIUS（4px）、BRUSH_IDS（6 筆刷）、STAMP_IDS（5 印章）。
 
@@ -93,7 +93,7 @@ export function rgbaToHex(r, g, b) {
   return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-// --- 2D 四視圖平面線稿輪廓與部位遮罩（精準對齊 18 骨頭身比例） ---
+// --- 2D 四視圖「圓滾滾萌貓塗色本」平面線稿輪廓與部位遮罩（與右側 2.5D 活貓頭身比例 1:1 統一） ---
 
 function distToSegment(px, py, ax, ay, bx, by) {
   const vx = bx - ax;
@@ -123,68 +123,110 @@ function insideTriangle(px, py, ax, ay, bx, by, cx, cy) {
   return !(hasNeg && hasPos);
 }
 
-// 計算四個視圖對應 256×256 平面區域編號，保證頭、左右耳、身體、尾巴、前後腳皆有清楚可點選區塊
+// 飽滿柔和圓尖三角形萌貓耳（平滑二次曲線外擴，與 renderer.js drawPlushCatEar 同款輪廓）
+function insidePlushEar(px, py, bx, by, tx, ty, baseHalfW, midHalfW, tipR) {
+  const vx = tx - bx;
+  const vy = ty - by;
+  const len = Math.hypot(vx, vy) || 1;
+  const ux = vx / len;
+  const uy = vy / len;
+  const dx = px - bx;
+  const dy = py - by;
+  const proj = dx * ux + dy * uy;
+  const perp = Math.abs(-dx * uy + dy * ux);
+
+  if (proj < -6) return false;
+  if (proj >= len) {
+    return Math.hypot(px - tx, py - ty) <= tipR;
+  }
+  const t = clamp(proj / len, 0, 1);
+  // 圓潤微鼓的毛絨貓耳寬度曲線（底部寬實、中段微飽滿、尖端圓鈍）
+  const halfW = baseHalfW * Math.pow(1 - t, 1.15) + midHalfW * 2 * t * (1 - t) * 0.55 + tipR * Math.pow(t, 0.85);
+  return perp <= halfW;
+}
+
+// 計算四視圖對應 256×256 萌貓塗色本區域編號（大圓頭＋飽滿萌耳＋圓軟身體＋短圓小爪＋自然彎曲小尾）
 function classifyTemplatePixel(viewId, x, y) {
   if (viewId === "front" || viewId === "back") {
     const isBack = viewId === "back";
-    // 1. 頭（優先壓在身體上方）
-    if (insideEllipse(x, y, 128, 92, 54, 45)) return REGION_IDS.head;
-    // 2. 左耳／右耳（正視圖左側為畫面左 x<128、背視圖左右鏡像仍保留 earL / earR 辨識）
+    // 1. 大圓頭（上額圓潤＋下臉頰微澎，重現活貓超萌頭臉輪廓）
+    if (insideEllipse(x, y, 128, 90, 55, 45) || insideEllipse(x, y, 128, 102, 58, 35)) {
+      return REGION_IDS.head;
+    }
+    // 2. 飽滿微傾三角形萌耳
     const leftEarId = isBack ? REGION_IDS.earR : REGION_IDS.earL;
     const rightEarId = isBack ? REGION_IDS.earL : REGION_IDS.earR;
-    if (insideTriangle(x, y, 76, 76, 86, 22, 114, 58) || insideCapsule(x, y, 87, 30, 96, 66, 8, 16)) {
+    if (insidePlushEar(x, y, 96, 66, 82, 24, 24, 18, 6.2)) {
       return leftEarId;
     }
-    if (insideTriangle(x, y, 180, 76, 170, 22, 142, 58) || insideCapsule(x, y, 169, 30, 160, 66, 8, 16)) {
+    if (insidePlushEar(x, y, 160, 66, 174, 24, 24, 18, 6.2)) {
       return rightEarId;
     }
-    // 3. 尾巴（背面顯眼居中捲起、正面優雅從右側後方探出）
+    // 3. 自然柔和 S 彎曲小尾
     if (isBack) {
       if (
-        insideCapsule(x, y, 128, 176, 168, 152, 12, 10) ||
-        insideCapsule(x, y, 168, 152, 192, 108, 10, 8) ||
-        insideCapsule(x, y, 192, 108, 180, 74, 8, 7)
+        insideCapsule(x, y, 134, 186, 166, 170, 12, 10.5) ||
+        insideCapsule(x, y, 166, 170, 190, 138, 10.5, 9.2) ||
+        insideCapsule(x, y, 190, 138, 192, 102, 9.2, 8.2) ||
+        insideCapsule(x, y, 192, 102, 178, 80, 8.2, 7.2)
       ) {
         return REGION_IDS.tail;
       }
-    } else if (insideCapsule(x, y, 164, 180, 198, 154, 10, 8) || insideCapsule(x, y, 198, 154, 206, 116, 8, 6.5)) {
+    } else if (
+      insideCapsule(x, y, 168, 184, 195, 166, 11, 9.5) ||
+      insideCapsule(x, y, 195, 166, 208, 134, 9.5, 8.4) ||
+      insideCapsule(x, y, 208, 134, 198, 108, 8.4, 7.4)
+    ) {
       return REGION_IDS.tail;
     }
-    // 4. 前腳（正面在前）與後腳（背面在外側）
-    if (insideCapsule(x, y, 106, 164, 104, 224, 14, 12) || insideCapsule(x, y, 150, 164, 152, 224, 14, 12)) {
+    // 4. 短圓可愛小爪（貼緊圓軟下身，告別生硬長方形積木腿！）
+    if (insideCapsule(x, y, 109, 194, 108, 212, 13.8, 13.2) || insideCapsule(x, y, 147, 194, 148, 212, 13.8, 13.2)) {
       return isBack ? REGION_IDS.backLegs : REGION_IDS.frontLegs;
     }
-    if (insideCapsule(x, y, 82, 174, 78, 220, 13, 11) || insideCapsule(x, y, 174, 174, 178, 220, 13, 11)) {
+    if (insideCapsule(x, y, 84, 195, 82, 210, 12.2, 11.4) || insideCapsule(x, y, 172, 195, 174, 210, 12.2, 11.4)) {
       return isBack ? REGION_IDS.frontLegs : REGION_IDS.backLegs;
     }
-    // 5. 身體
-    if (insideEllipse(x, y, 128, 166, 48, 48)) return REGION_IDS.body;
+    // 5. 圓軟西洋梨狀萌貓身體
+    if (insideEllipse(x, y, 128, 152, 44, 34) || insideEllipse(x, y, 128, 177, 53, 36)) {
+      return REGION_IDS.body;
+    }
     return REGION_IDS.outside;
   }
 
-  // 側視圖：right（面向右 +X）與 left（面向左 -X，鏡像 x）
+  // 側視圖：right（面向右 +X）與 left（面向左 -X，左右鏡像）
   const sx = viewId === "left" ? PAINT_SIZE - 1 - x : x;
-  if (insideEllipse(sx, y, 168, 94, 46, 40)) return REGION_IDS.head;
-  if (insideTriangle(sx, y, 146, 66, 156, 22, 178, 60) || insideCapsule(sx, y, 158, 30, 162, 62, 7, 13)) {
+  // 1. 圓潤側面萌大頭（含飽滿臉頰與柔順鼻額弧線）
+  if (insideEllipse(sx, y, 166, 90, 48, 41) || insideEllipse(sx, y, 173, 100, 43, 31)) {
+    return REGION_IDS.head;
+  }
+  // 2. 近側與遠側飽滿萌耳
+  if (insidePlushEar(sx, y, 157, 62, 153, 24, 20, 15, 5.8)) {
     return viewId === "right" ? REGION_IDS.earR : REGION_IDS.earL;
   }
-  if (insideTriangle(sx, y, 164, 62, 176, 26, 192, 64)) {
+  if (insidePlushEar(sx, y, 175, 62, 180, 29, 15, 11, 4.8)) {
     return viewId === "right" ? REGION_IDS.earL : REGION_IDS.earR;
   }
+  // 3. 優雅上揚 S 彎曲蓬鬆小尾
   if (
-    insideCapsule(sx, y, 76, 148, 48, 128, 12, 10) ||
-    insideCapsule(sx, y, 48, 128, 36, 90, 10, 8.5) ||
-    insideCapsule(sx, y, 36, 90, 50, 62, 8.5, 7)
+    insideCapsule(sx, y, 66, 154, 44, 134, 12.2, 10.5) ||
+    insideCapsule(sx, y, 44, 134, 35, 98, 10.5, 9.2) ||
+    insideCapsule(sx, y, 35, 98, 48, 70, 9.2, 7.8)
   ) {
     return REGION_IDS.tail;
   }
-  if (insideCapsule(sx, y, 156, 164, 162, 224, 14, 11.5) || insideCapsule(sx, y, 140, 166, 144, 222, 12, 10)) {
+  // 4. 短圓曼赤肯感小前爪與圓潤後腿小爪
+  if (insideCapsule(sx, y, 152, 184, 156, 210, 13.8, 12.2) || insideCapsule(sx, y, 136, 186, 139, 208, 11.4, 10.2)) {
     return REGION_IDS.frontLegs;
   }
-  if (insideCapsule(sx, y, 86, 164, 82, 224, 15, 11.5) || insideCapsule(sx, y, 102, 166, 98, 222, 13, 10)) {
+  if (insideCapsule(sx, y, 86, 182, 84, 210, 15.2, 12.2) || insideCapsule(sx, y, 103, 184, 101, 208, 11.8, 10.2)) {
     return REGION_IDS.backLegs;
   }
-  if (insideCapsule(sx, y, 88, 156, 152, 150, 35, 34) || insideCapsule(sx, y, 148, 146, 164, 108, 24, 22)) {
+  // 5. 圓滾滾軟豆身體與平滑頸胸過渡
+  if (
+    insideCapsule(sx, y, 90, 164, 150, 152, 38, 36) ||
+    insideCapsule(sx, y, 148, 146, 163, 114, 27, 24) ||
+    insideEllipse(sx, y, 88, 166, 37, 35)
+  ) {
     return REGION_IDS.body;
   }
   return REGION_IDS.outside;
@@ -218,7 +260,7 @@ export function getViewTemplate(viewId) {
     }
   }
 
-  // 標記剪影輪廓線像素（供塗裝工作室疊加清晰 2D 線稿與部位邊界）
+  // 標記剪影輪廓線像素（供塗裝工作室疊加柔和插畫線稿與部位分隔）
   const outlineMask = new Uint8Array(PAINT_SIZE * PAINT_SIZE);
   for (let y = 1; y < PAINT_SIZE - 1; y += 1) {
     for (let x = 1; x < PAINT_SIZE - 1; x += 1) {
@@ -232,14 +274,14 @@ export function getViewTemplate(viewId) {
         silhouetteMask[idx - PAINT_SIZE] !== s ||
         silhouetteMask[idx + PAINT_SIZE] !== s;
       if (outerEdge) {
-        outlineMask[idx] = 2; // 外輪廓粗線
+        outlineMask[idx] = 2;
       } else if (
         regionMask[idx - 1] !== r ||
         regionMask[idx + 1] !== r ||
         regionMask[idx - PAINT_SIZE] !== r ||
         regionMask[idx + PAINT_SIZE] !== r
       ) {
-        outlineMask[idx] = 1; // 內部部位分隔虛參考線
+        outlineMask[idx] = 1;
       }
     }
   }
@@ -277,7 +319,6 @@ export function computeViewBlendWeights(yawRad) {
     weights,
     primary: active[0] || { id: "front", weight: 1 },
     secondary: active[1] || null,
-    // 水平羽化方向：+1 代表次視圖靠右側融合，-1 代表靠左側融合
     horizontalBias: c,
   };
 }
@@ -325,7 +366,6 @@ export function applySeamBleed(srcPixels, silhouetteMask, width = PAINT_SIZE, he
           temp[p] = Math.round(sr / count);
           temp[p + 1] = Math.round(sg / count);
           temp[p + 2] = Math.round(sb / count);
-          // 保持實心 alpha 避免外擴像素與透明色混合變灰邊，最後由 renderer source-atop 精準裁切
           temp[p + 3] = Math.round(sa / count);
           nextFilled[idx] = 1;
         }
@@ -366,7 +406,6 @@ function hashSeed(a, b, c = 0) {
   return ((n ^ (n >> 16)) >>> 0) / 4294967295;
 }
 
-// 可愛印章幾何判定（歸一化座標 u, v ∈ [-1, 1]）
 function insideStamp(stampId, u, v) {
   if (stampId === "heart") {
     const x = u * 1.15;
@@ -375,7 +414,6 @@ function insideStamp(stampId, u, v) {
     return eq <= 0;
   }
   if (stampId === "star") {
-    // 飽滿可愛的經典五角星（10 頂點外半徑 0.94／內半徑 0.44 精準多邊形判定）
     const r = Math.hypot(u, v);
     if (r > 0.96) return false;
     let inside = false;
@@ -394,7 +432,6 @@ function insideStamp(stampId, u, v) {
     return inside;
   }
   if (stampId === "paw") {
-    // 1 顆主肉球＋4 顆可愛小趾球
     if (insideEllipse(u, v, 0, 0.25, 0.46, 0.36)) return true;
     if (insideEllipse(u, v, -0.52, -0.22, 0.18, 0.22)) return true;
     if (insideEllipse(u, v, -0.18, -0.44, 0.18, 0.22)) return true;
@@ -415,7 +452,7 @@ function insideStamp(stampId, u, v) {
   return u * u + v * v <= 1;
 }
 
-// --- 8 款內建花色烘培到 4 視圖底稿 ---
+// --- 8 款內建花色烘培到 4 視圖塗色本底稿（同步對齊柔和羽化胸毛與圓潤萌貓比例） ---
 
 function paintBakedPresetOnView(viewId, pixels, template, coat) {
   const { regionMask, silhouetteMask } = template;
@@ -425,7 +462,6 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
   const earPink = parseColorToRgba(coat.earInner || "#F8B8C8", 1);
   const pat = coat.pattern || coat.id;
 
-  // 先填滿基礎底色
   for (let i = 0; i < PAINT_SIZE * PAINT_SIZE; i += 1) {
     const p = i * 4;
     if (!silhouetteMask[i]) {
@@ -450,7 +486,7 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
     blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], alpha);
   };
 
-  const paintOval = (cx, cy, rx, ry, rgba, soft = false, onlyRegions = null) => {
+  const paintOval = (cx, cy, rx, ry, rgba, soft = false, onlyRegions = null, maxAlpha = 1) => {
     const x0 = Math.max(0, Math.floor(cx - rx - 1));
     const x1 = Math.min(PAINT_SIZE - 1, Math.ceil(cx + rx + 1));
     const y0 = Math.max(0, Math.floor(cy - ry - 1));
@@ -462,34 +498,28 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
         if (onlyRegions && !onlyRegions.has(regionMask[idx])) continue;
         const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
         if (d > 1) continue;
-        // 柔邊平頂毛斑（核心均勻柔順、僅外環 32% 柔霧漸隱，避免像光球發亮）
-        const a = soft
-          ? d < 0.66
-            ? 0.94
-            : Math.pow((1 - d) / 0.34, 1.35) * 0.94
-          : d > 0.9
-            ? (1 - d) * 10
-            : 1;
-        blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], a);
+        const falloff = soft ? Math.pow(1 - d * d, 1.45) : d > 0.9 ? (1 - d) * 10 : 1;
+        blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], falloff * maxAlpha);
       }
     }
   };
 
-  const paintSocks = (rgba, yThreshold = 198) => {
+  const paintSocks = (rgba, yThreshold = 204, alpha = 0.92) => {
     for (let y = yThreshold; y < PAINT_SIZE; y += 1) {
       for (let x = 0; x < PAINT_SIZE; x += 1) {
         const idx = y * PAINT_SIZE + x;
         const r = regionMask[idx];
         if (r === REGION_IDS.frontLegs || r === REGION_IDS.backLegs) {
-          blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], 1);
+          const fade = clamp((y - yThreshold + 4) / 10, 0.2, 1);
+          blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], alpha * fade);
         }
       }
     }
   };
 
   const paintTailStripes = (rgba) => {
-    for (let y = 58; y < 190; y += 1) {
-      for (let x = 20; x < 220; x += 1) {
+    for (let y = 60; y < 194; y += 1) {
+      for (let x = 20; x < 224; x += 1) {
         const idx = y * PAINT_SIZE + x;
         if (regionMask[idx] !== REGION_IDS.tail) continue;
         const band = Math.sin((x + y) * 0.28);
@@ -502,106 +532,101 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
   const flipX = (x) => (viewId === "left" ? PAINT_SIZE - 1 - x : x);
 
   if (pat === "jerry_blue") {
+    // 藍灰傑利：柔和羽化暖淺下巴＋胸口柔霧微光（不佔滿整個肚底），配淡柔小爪尖
     if (viewId === "front") {
-      paintOval(128, 118, 30, 18, sec, true);
-      paintOval(128, 166, 32, 34, sec, true);
+      paintOval(128, 118, 22, 11, sec, true, new Set([REGION_IDS.head]), 0.36);
+      paintOval(128, 152, 26, 28, sec, true, new Set([REGION_IDS.body]), 0.46);
     } else if (isSide) {
-      paintOval(flipX(194), 114, 22, 14, sec, true);
-      paintOval(flipX(132), 178, 38, 18, sec, true);
+      paintOval(flipX(194), 114, 17, 10, sec, true, new Set([REGION_IDS.head]), 0.36);
+      paintOval(flipX(158), 156, 22, 20, sec, true, new Set([REGION_IDS.body]), 0.42);
     }
-    paintSocks(sec, 208);
+    paintSocks(sec, 208, 0.56);
   } else if (pat === "ginger_tabby") {
     if (viewId === "front") {
-      paintOval(128, 120, 32, 18, sec, true);
-      paintOval(128, 168, 34, 38, sec, true);
-      // 額頭經典 M 虎斑紋
+      paintOval(128, 120, 26, 14, sec, true, new Set([REGION_IDS.head]), 0.78);
+      paintOval(128, 156, 30, 28, sec, true, new Set([REGION_IDS.body]), 0.84);
       for (let t = 0; t <= 40; t += 1) {
         const u = t / 40;
-        const x1 = 104 + u * 12;
-        const y1 = 62 + u * 14;
-        const x2 = 116 + u * 12;
-        const y2 = 76 - u * 12;
-        const x3 = 128 + u * 12;
-        const y3 = 64 + u * 12;
-        const x4 = 140 + u * 12;
-        const y4 = 76 - u * 14;
-        for (const [mx, my] of [[x1, y1], [x2, y2], [x3, y3], [x4, y4]]) {
+        for (const [mx, my] of [
+          [104 + u * 12, 60 + u * 14],
+          [116 + u * 12, 74 - u * 12],
+          [128 + u * 12, 62 + u * 12],
+          [140 + u * 12, 74 - u * 14],
+        ]) {
           paintOval(mx, my, 3.2, 3.2, acc, false);
         }
       }
     } else if (viewId === "back") {
-      for (const sy of [138, 156, 174, 192]) {
-        paintOval(128, sy, 42, 4.5, acc, true, new Set([REGION_IDS.body]));
+      for (const sy of [140, 158, 176, 192]) {
+        paintOval(128, sy, 42, 4.5, acc, true, new Set([REGION_IDS.body]), 0.9);
       }
     } else if (isSide) {
-      paintOval(flipX(195), 114, 20, 14, sec, true);
-      paintOval(flipX(124), 182, 44, 18, sec, true);
+      paintOval(flipX(194), 114, 18, 12, sec, true, new Set([REGION_IDS.head]), 0.74);
+      paintOval(flipX(156), 158, 24, 20, sec, true, new Set([REGION_IDS.body]), 0.76);
       for (const bx of [96, 114, 132, 148]) {
-        paintOval(flipX(bx), 140, 5.5, 22, acc, true, new Set([REGION_IDS.body]));
+        paintOval(flipX(bx), 144, 5.5, 22, acc, true, new Set([REGION_IDS.body]), 0.92);
       }
     }
     paintTailStripes(acc);
-    paintSocks(sec, 198);
+    paintSocks(sec, 202, 0.92);
   } else if (pat === "calico") {
     if (viewId === "front") {
       paintOval(94, 62, 34, 34, sec, false);
       paintOval(164, 64, 34, 32, acc, false);
-      paintOval(96, 162, 24, 28, acc, false, new Set([REGION_IDS.body]));
-      paintOval(158, 172, 22, 24, sec, false, new Set([REGION_IDS.body]));
+      paintOval(94, 160, 22, 24, acc, false, new Set([REGION_IDS.body]));
+      paintOval(160, 168, 22, 22, sec, false, new Set([REGION_IDS.body]));
     } else if (viewId === "back") {
       paintOval(162, 62, 34, 34, sec, false);
       paintOval(94, 64, 34, 32, acc, false);
-      paintOval(102, 154, 30, 32, sec, false, new Set([REGION_IDS.body]));
-      paintOval(154, 172, 28, 28, acc, false, new Set([REGION_IDS.body]));
+      paintOval(102, 154, 28, 28, sec, false, new Set([REGION_IDS.body]));
+      paintOval(154, 170, 26, 24, acc, false, new Set([REGION_IDS.body]));
     } else if (viewId === "right") {
       paintOval(160, 62, 32, 28, acc, false);
-      paintOval(124, 148, 32, 26, sec, false, new Set([REGION_IDS.body]));
-      paintOval(86, 156, 22, 24, acc, false, new Set([REGION_IDS.body]));
+      paintOval(124, 148, 30, 24, sec, false, new Set([REGION_IDS.body]));
+      paintOval(86, 156, 22, 22, acc, false, new Set([REGION_IDS.body]));
     } else {
       paintOval(96, 62, 32, 28, sec, false);
-      paintOval(128, 148, 30, 26, acc, false, new Set([REGION_IDS.body]));
-      paintOval(168, 158, 24, 24, sec, false, new Set([REGION_IDS.body]));
+      paintOval(128, 148, 28, 24, sec, false, new Set([REGION_IDS.body]));
+      paintOval(168, 156, 22, 22, acc, false, new Set([REGION_IDS.body]));
     }
     paintTailStripes(acc);
   } else if (pat === "tuxedo") {
     if (viewId === "front") {
-      // 倒 V 白色口罩
-      for (let y = 94; y <= 138; y += 1) {
-        const span = ((y - 94) / 44) * 38;
+      for (let y = 94; y <= 136; y += 1) {
+        const span = ((y - 94) / 42) * 34;
         for (let x = Math.floor(128 - span); x <= Math.ceil(128 + span); x += 1) {
           blendIfIn(x, y, sec, 1);
         }
       }
-      paintOval(128, 168, 26, 36, sec, false, new Set([REGION_IDS.body]));
+      paintOval(128, 156, 24, 28, sec, true, new Set([REGION_IDS.body]), 0.96);
     } else if (isSide) {
-      paintOval(flipX(198), 116, 20, 16, sec, false, new Set([REGION_IDS.head]));
-      paintOval(flipX(158), 170, 20, 24, sec, false, new Set([REGION_IDS.body]));
+      paintOval(flipX(196), 115, 18, 14, sec, false, new Set([REGION_IDS.head]));
+      paintOval(flipX(160), 162, 18, 22, sec, true, new Set([REGION_IDS.body]), 0.94);
     }
-    paintSocks(sec, 198);
+    paintSocks(sec, 202, 0.95);
   } else if (pat === "silver_tabby") {
     if (viewId === "front") {
-      paintOval(128, 120, 24, 14, sec, true);
+      paintOval(128, 118, 22, 12, sec, true, new Set([REGION_IDS.head]), 0.68);
       for (let t = 0; t <= 40; t += 1) {
         const u = t / 40;
         for (const [mx, my] of [
-          [104 + u * 12, 62 + u * 14],
-          [116 + u * 12, 76 - u * 12],
-          [128 + u * 12, 64 + u * 12],
-          [140 + u * 12, 76 - u * 14],
+          [104 + u * 12, 60 + u * 14],
+          [116 + u * 12, 74 - u * 12],
+          [128 + u * 12, 62 + u * 12],
+          [140 + u * 12, 74 - u * 14],
         ]) {
           paintOval(mx, my, 3.0, 3.0, acc, false);
         }
       }
     } else if (viewId === "back") {
-      paintOval(128, 164, 8, 46, acc, true, new Set([REGION_IDS.body]));
+      paintOval(128, 164, 8, 44, acc, true, new Set([REGION_IDS.body]), 0.9);
       for (const sy of [140, 160, 180]) {
-        paintOval(128, sy, 42, 4.2, acc, true, new Set([REGION_IDS.body]));
+        paintOval(128, sy, 42, 4.2, acc, true, new Set([REGION_IDS.body]), 0.9);
       }
     } else if (isSide) {
-      // 側面經典美短牛眼旋渦
       const cx = flipX(120);
-      const cy = 156;
-      for (let y = 122; y <= 190; y += 1) {
+      const cy = 158;
+      for (let y = 124; y <= 192; y += 1) {
         for (let x = cx - 34; x <= cx + 34; x += 1) {
           const ix = Math.round(x);
           if (ix < 0 || ix >= PAINT_SIZE) continue;
@@ -616,7 +641,6 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
     }
     paintTailStripes(acc);
   } else if (pat === "siamese") {
-    // 暹羅重點色：焦糖黑臉罩＋雙耳＋四爪＋深尾巴
     for (let i = 0; i < PAINT_SIZE * PAINT_SIZE; i += 1) {
       const r = regionMask[i];
       if (r === REGION_IDS.earL || r === REGION_IDS.earR) {
@@ -626,15 +650,15 @@ function paintBakedPresetOnView(viewId, pixels, template, coat) {
       }
     }
     if (viewId === "front") {
-      paintOval(128, 102, 34, 26, acc, true, new Set([REGION_IDS.head]));
+      paintOval(128, 100, 32, 24, acc, true, new Set([REGION_IDS.head]), 0.94);
     } else if (isSide) {
-      paintOval(flipX(196), 102, 24, 22, acc, true, new Set([REGION_IDS.head]));
+      paintOval(flipX(194), 100, 22, 20, acc, true, new Set([REGION_IDS.head]), 0.94);
     }
-    paintSocks(sec, 190);
+    paintSocks(sec, 198, 0.88);
   } else if (pat === "cream_white") {
     if (viewId === "front") {
-      paintOval(98, 56, 8, 14, earPink, true, new Set([REGION_IDS.earL]));
-      paintOval(158, 56, 8, 14, earPink, true, new Set([REGION_IDS.earR]));
+      paintOval(96, 54, 8, 13, earPink, true, new Set([REGION_IDS.earL]), 0.72);
+      paintOval(160, 54, 8, 13, earPink, true, new Set([REGION_IDS.earR]), 0.72);
     }
   }
 }
@@ -743,14 +767,12 @@ export class PaintDocument {
     view.dirty = true;
   }
 
-  // 拖曳落筆期間即時同步編輯像素至 360° 預覽（不重算 4px 外擴以維持 60fps；放開畫筆由 commitStroke 補齊接縫）
   syncLivePreview(viewId) {
     const view = this.getView(viewId);
     view.renderPixels.set(view.pixels);
     view.dirty = true;
   }
 
-  // 清空單一視圖還原為目前底稿（支援 Ctrl+Z 復原）
   resetView(viewId) {
     const view = this.getView(viewId);
     const before = new Uint8ClampedArray(view.pixels);
@@ -765,7 +787,6 @@ export class PaintDocument {
     return true;
   }
 
-  // 一鍵從 8 款花色烘培為 4 視圖可編輯底稿，同時更新橡皮擦還原底圖
   bakePresetToViews(coatId = DEFAULT_COAT_ID, { recordHistory = true, markEdited = false } = {}) {
     const coat = resolveCoat(coatId);
     const before = recordHistory
@@ -815,7 +836,6 @@ export class PaintDocument {
     return false;
   }
 
-  // 在指定視圖落下一筆或連續筆觸（支援 6 種專業畫筆、任意色、大小 4–64px、不透明度 10%–100%、對稱與輪廓鎖定）
   paintStroke(viewId, points, options = {}) {
     if (!Array.isArray(points) || points.length === 0) return false;
     const view = this.getView(viewId);
@@ -891,7 +911,6 @@ export class PaintDocument {
     };
 
     if (brush === "tabby") {
-      // 虎斑條紋筆：沿筆觸法線方向同時繪製 3 道自然漸細平行虎斑條紋
       const taper = Math.sin(clamp(progress, 0.08, 0.92) * Math.PI);
       const stripeR = Math.max(1.4, r * 0.22 * (0.45 + taper * 0.55));
       const nx = -Math.sin(angle);
@@ -953,7 +972,6 @@ export class PaintDocument {
           const falloff = Math.pow(1 - dist / r, 2.1);
           blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], opacity * falloff * 0.45);
         } else if (brush === "fur") {
-          // 蓬鬆毛絨筆：筆心柔和密實帶微絨紋理，外緣沿筆觸方向散開細短毛絲
           const lx = dx * cosA - dy * sinA;
           const ly = dx * sinA + dy * cosA;
           const normD = Math.hypot(lx / (r * 1.24), ly / (r * 0.94));
@@ -966,7 +984,6 @@ export class PaintDocument {
           const a = opacity * (1 - normD * 0.72) * clamp((tuft - threshold + 0.35) * 1.2, 0.24, 1);
           blendPixel(pixels, idx * 4, rgba[0], rgba[1], rgba[2], a);
         } else if (brush === "eraser") {
-          // 橡皮擦還原為目前烘培底色毛色，絕不擦破出透明破洞
           if (dist > r) continue;
           const edge = r - dist < 2 ? clamp((r - dist) / 2, 0, 1) : 1;
           const p = idx * 4;
@@ -976,7 +993,6 @@ export class PaintDocument {
     }
   }
 
-  // 分部位油漆桶（一鍵整填頭／耳／身／尾／腳）或經典容差連通填色（BFS）
   bucketFill(viewId, x, y, color, options = {}) {
     const ix = Math.round(x);
     const iy = Math.round(y);
@@ -1052,7 +1068,6 @@ export class PaintDocument {
     return true;
   }
 
-  // 吸管滴管工具：取指定座標色彩
   pickColor(viewId, x, y) {
     const ix = clamp(Math.round(x), 0, this.width - 1);
     const iy = clamp(Math.round(y), 0, this.height - 1);
@@ -1120,7 +1135,6 @@ export class PaintDocument {
     return true;
   }
 
-  // 瀏覽器端取得即時快取離屏畫布（mode: "render" 含 4px 接縫補色供 2.5D 貼圖，"edit" 乾淨剪影供工作室顯示）
   getViewCanvas(viewId, mode = "render") {
     if (typeof document === "undefined") return null;
     const view = this.getView(viewId);
@@ -1150,7 +1164,6 @@ export class PaintDocument {
     return mode === "edit" ? view.editCanvas : view.renderCanvas;
   }
 
-  // 序列化：在瀏覽器預設匯出精簡 PNG DataURL（極省 chrome.storage.local 空間），Node 環境自動切 RLE 無損格式
   exportSerialized(format = "auto") {
     const usePng = format === "png" || (format === "auto" && typeof document !== "undefined");
     const views = {};
@@ -1172,7 +1185,6 @@ export class PaintDocument {
     };
   }
 
-  // 同步載入 RLE 序列化資料（Node 與瀏覽器皆適用）
   importSerialized(payload) {
     if (!payload || typeof payload !== "object" || !payload.views) return false;
     if (payload.baseCoatId && COATS[payload.baseCoatId]) {
@@ -1194,7 +1206,6 @@ export class PaintDocument {
     return false;
   }
 
-  // 瀏覽器非同步載入 PNG DataURL（亦自動相容 RLE）
   async importSerializedAsync(payload) {
     if (!payload || typeof payload !== "object" || !payload.views) return false;
     if (payload.format === "rle") return this.importSerialized(payload);
@@ -1231,8 +1242,8 @@ export class PaintDocument {
   }
 }
 
-// 塗裝工作室輔助：在 2D 編輯畫布上疊繪平滑抗鋸齒貓咪輪廓與部位參考線（高解析 512×512 快取以維持 60fps）
-export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { showRegions = true, strokeColor = "rgba(31, 29, 36, 0.46)" } = {}) {
+// 塗裝工作室輔助：在 2D 塗色本畫布上疊繪極輕柔暖褐插畫線稿（#7A7268）與柔和部位參考線
+export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { showRegions = true, strokeColor = "rgba(122, 114, 104, 0.56)" } = {}) {
   if (!ctx) return;
   const tpl = getViewTemplate(viewId);
   const cacheSize = Math.max(PAINT_SIZE, Math.round(displaySize));
@@ -1246,7 +1257,6 @@ export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { sho
       cached.height = cacheSize;
       const octx = cached.getContext("2d");
       if (octx) {
-        // 先將 256×256 剪影放大並以微柔平滑濾鏡取精細抗鋸齒外框，消除像素鋸齒感
         const silC = document.createElement("canvas");
         silC.width = PAINT_SIZE;
         silC.height = PAINT_SIZE;
@@ -1264,9 +1274,9 @@ export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { sho
         const outCtx = outerC.getContext("2d");
         outCtx.imageSmoothingEnabled = true;
         outCtx.imageSmoothingQuality = "high";
-        const r = Math.max(1.25, 1.35 * k);
-        for (let a = 0; a < 12; a += 1) {
-          const ang = (Math.PI * 2 * a) / 12;
+        const r = Math.max(1.0, 1.05 * k);
+        for (let a = 0; a < 16; a += 1) {
+          const ang = (Math.PI * 2 * a) / 16;
           outCtx.drawImage(silC, Math.cos(ang) * r, Math.sin(ang) * r, cacheSize, cacheSize);
         }
         outCtx.globalCompositeOperation = "destination-out";
@@ -1276,14 +1286,13 @@ export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { sho
         outCtx.fillRect(0, 0, cacheSize, cacheSize);
         octx.drawImage(outerC, 0, 0);
 
-        // 內部部位參考分隔虛線（低調極細）
         if (showRegions) {
           octx.save();
           octx.scale(k, k);
-          octx.fillStyle = "rgba(31, 29, 36, 0.16)";
+          octx.fillStyle = "rgba(122, 114, 104, 0.2)";
           for (let y = 0; y < PAINT_SIZE; y += 1) {
             for (let x = 0; x < PAINT_SIZE; x += 1) {
-              if (tpl.outlineMask[y * PAINT_SIZE + x] === 1 && (x + y) % 4 === 0) {
+              if (tpl.outlineMask[y * PAINT_SIZE + x] === 1 && (x + y) % 5 === 0) {
                 octx.fillRect(x, y, 0.85, 0.85);
               }
             }
@@ -1306,8 +1315,8 @@ export function drawTemplateOverlay(ctx, viewId, displaySize = PAINT_SIZE, { sho
       if (kind === 2) {
         ctx.fillStyle = strokeColor;
         ctx.fillRect(x, y, 1.4, 1.4);
-      } else if (kind === 1 && showRegions && (x + y) % 3 === 0) {
-        ctx.fillStyle = "rgba(24, 34, 58, 0.22)";
+      } else if (kind === 1 && showRegions && (x + y) % 4 === 0) {
+        ctx.fillStyle = "rgba(122, 114, 104, 0.22)";
         ctx.fillRect(x, y, 1, 1);
       }
     }
