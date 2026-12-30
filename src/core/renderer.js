@@ -27,14 +27,18 @@ let headCtx = null;
 let tailCanvas = null;
 let tailCtx = null;
 
-function ensureOffscreen(size = 320) {
+function ensureOffscreen(size = 320, pixelRatio = 1) {
   if (typeof document === "undefined") return null;
-  if (!silCanvas || silCanvas.width !== size) {
+  const pr = pixelRatio >= 1.5 ? 2 : 1;
+  const phys = size * pr;
+  if (!silCanvas || silCanvas.width !== phys) {
     const mk = () => {
       const c = document.createElement("canvas");
-      c.width = size;
-      c.height = size;
-      return [c, c.getContext("2d")];
+      c.width = phys;
+      c.height = phys;
+      const c2d = c.getContext("2d");
+      if (c2d && pr !== 1) c2d.setTransform(pr, 0, 0, pr, 0, 0);
+      return [c, c2d];
     };
     [silCanvas, silCtx] = mk();
     [maskCanvas, maskCtx] = mk();
@@ -138,12 +142,36 @@ function drawPlushCatEar(ctx, head, earTip, scale, color, earStyle = "classic", 
 }
 
 function drawTailRibbon(ctx, pts, scale, puff, color, tailFurScale = 1) {
-  const baseR = (5.0 + puff * 3.8) * scale * tailFurScale;
-  const tipR = (2.5 + puff * 2.6) * scale * tailFurScale;
+  if (tailFurScale <= 1.02) {
+    const baseR = (5.0 + puff * 3.8) * scale * tailFurScale;
+    const tipR = (2.5 + puff * 2.6) * scale * tailFurScale;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const t0 = i / (pts.length - 1);
+      const t1 = (i + 1) / (pts.length - 1);
+      capsule(ctx, pts[i], pts[i + 1], baseR * (1 - t0) + tipR * t0, baseR * (1 - t1) + tipR * t1, color);
+    }
+    return;
+  }
+  // 毛茸茸／蓬鬆長毛羽尾核心骨架：尾根收斂、中段自然澎潤、尾尖柔順聚攏
+  const radiusAt = (t) => {
+    const baseCore = (5.0 * (1 - t) + 2.6 * t) + puff * (3.8 * (1 - t) + 2.6 * t);
+    const swell = (tailFurScale - 1) * (3.4 + 5.8 * Math.sin(Math.pow(t, 0.78) * Math.PI));
+    return (baseCore + swell) * scale;
+  };
+  const subSteps = 2;
+  const totalSegs = (pts.length - 1) * subSteps;
   for (let i = 0; i < pts.length - 1; i += 1) {
-    const t0 = i / (pts.length - 1);
-    const t1 = (i + 1) / (pts.length - 1);
-    capsule(ctx, pts[i], pts[i + 1], baseR * (1 - t0) + tipR * t0, baseR * (1 - t1) + tipR * t1, color);
+    const a = pts[i];
+    const b = pts[i + 1];
+    for (let j = 0; j < subSteps; j += 1) {
+      const f0 = j / subSteps;
+      const f1 = (j + 1) / subSteps;
+      const t0 = (i * subSteps + j) / totalSegs;
+      const t1 = (i * subSteps + j + 1) / totalSegs;
+      const p0 = { x: a.x + (b.x - a.x) * f0, y: a.y + (b.y - a.y) * f0 };
+      const p1 = { x: a.x + (b.x - a.x) * f1, y: a.y + (b.y - a.y) * f1 };
+      capsule(ctx, p0, p1, radiusAt(t0), radiusAt(t1), color);
+    }
   }
 }
 
@@ -530,7 +558,7 @@ function drawZonePainted(targetCtx, paintDoc, blend, zoneKey, dst, size, proj, b
 
     targetCtx.save();
     targetCtx.globalCompositeOperation = "source-atop";
-    targetCtx.drawImage(blendCanvasLocal, 0, 0);
+    targetCtx.drawImage(blendCanvasLocal, 0, 0, size, size);
     targetCtx.restore();
   }
 }
@@ -712,7 +740,7 @@ function composePaintedSilhouette(
   ];
   layers.sort((a, b) => a.z - b.z);
   for (const layer of layers) {
-    sctx.drawImage(layer.canvas, 0, 0);
+    sctx.drawImage(layer.canvas, 0, 0, size, size);
   }
 }
 
@@ -1025,7 +1053,12 @@ export function drawCosmicCat(
   const pawRadScale = proj.bodyType === "munchkin" ? 0.94 : 1;
   const tailFurScale = getTailFurScale(materialId, materialStrength);
 
-  const off = ensureOffscreen(320);
+  let offPixelRatio = 1;
+  if (typeof ctx.getTransform === "function") {
+    const tr = ctx.getTransform();
+    offPixelRatio = Math.hypot(tr.a, tr.b) >= 1.5 ? 2 : 1;
+  }
+  const off = ensureOffscreen(320, offPixelRatio);
   if (!off) return;
 
   const { silCanvas: sc, silCtx: sctx, maskCanvas: mc, maskCtx: mctx, stickerCanvas: stc, stickerCtx: stctx, size } = off;
@@ -1163,9 +1196,9 @@ export function drawCosmicCat(
   // ③ 5 種毛質內部紋理疊層（short_fur / fluffy / long_fur / stardust / knit）
   applyMaterialOverlay(sctx, { materialId, strength: materialStrength, L, proj, coat, size, time });
 
-  // --- Pass 2：零陰影合成 100% 銳利實心純白刀模貼紙圖層 ---
+  // --- Pass 2：零陰影合成 100% 銳利實心純白刀模貼紙圖層（24 向細密包邊，完美貼合尖瓣毛流零鋸齒） ---
   mctx.clearRect(0, 0, size, size);
-  mctx.drawImage(sc, 0, 0);
+  mctx.drawImage(sc, 0, 0, size, size);
   mctx.globalCompositeOperation = "source-in";
   mctx.fillStyle = "#FFFFFF";
   mctx.fillRect(0, 0, size, size);
@@ -1173,11 +1206,11 @@ export function drawCosmicCat(
 
   const stickerBorder = Math.max(3.4, 4.1 * s);
   stctx.clearRect(0, 0, size, size);
-  for (let i = 0; i < 16; i += 1) {
-    const ang = (Math.PI * 2 * i) / 16;
-    stctx.drawImage(mc, Math.cos(ang) * stickerBorder, Math.sin(ang) * stickerBorder);
+  for (let i = 0; i < 24; i += 1) {
+    const ang = (Math.PI * 2 * i) / 24;
+    stctx.drawImage(mc, Math.cos(ang) * stickerBorder, Math.sin(ang) * stickerBorder, size, size);
   }
-  stctx.drawImage(mc, 0, 0);
+  stctx.drawImage(mc, 0, 0, size, size);
 
   const drawX = ox - cx;
   const drawY = oy - cy;
@@ -1197,24 +1230,24 @@ export function drawCosmicCat(
   ctx.shadowColor = "rgba(15, 27, 56, 0.18)";
   ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 3;
-  ctx.drawImage(stc, drawX, drawY);
+  ctx.drawImage(stc, drawX, drawY, size, size);
   ctx.restore();
 
   if (coat.innerStroke) {
     mctx.clearRect(0, 0, size, size);
-    mctx.drawImage(sc, 0, 0);
+    mctx.drawImage(sc, 0, 0, size, size);
     mctx.globalCompositeOperation = "source-in";
     mctx.fillStyle = coat.innerStroke;
     mctx.fillRect(0, 0, size, size);
     mctx.globalCompositeOperation = "source-over";
-    for (let i = 0; i < 8; i += 1) {
-      const ang = (Math.PI * 2 * i) / 8;
-      ctx.drawImage(mc, drawX + Math.cos(ang) * 1.25, drawY + Math.sin(ang) * 1.25);
+    for (let i = 0; i < 12; i += 1) {
+      const ang = (Math.PI * 2 * i) / 12;
+      ctx.drawImage(mc, drawX + Math.cos(ang) * 1.25, drawY + Math.sin(ang) * 1.25, size, size);
     }
   }
 
   ctx.globalAlpha = showBones ? 0.84 : 1;
-  ctx.drawImage(sc, drawX, drawY);
+  ctx.drawImage(sc, drawX, drawY, size, size);
   ctx.globalAlpha = 1;
 
   if (effectiveCoatId === "cosmic_black" || effectiveCoatId === "cosmic" || materialId === "stardust") {

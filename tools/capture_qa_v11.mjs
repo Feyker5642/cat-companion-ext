@@ -308,6 +308,55 @@ const HARNESS_HTML = `<!doctype html>
     margin-bottom: 10px;
   }
 
+  /* 09: 200% 四角度大特寫毛流對照矩陣 */
+  .fur-closeup-matrix {
+    background: #FFFFFF;
+    border-radius: 16px;
+    border: 1px solid rgba(31, 29, 36, 0.08);
+    padding: 18px 20px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .fur-closeup-head,
+  .fur-closeup-row {
+    display: grid;
+    grid-template-columns: 164px repeat(4, 240px);
+    gap: 14px;
+    align-items: center;
+  }
+  .fur-closeup-col-hdr {
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    color: #494454;
+  }
+  .fur-closeup-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-right: 8px;
+  }
+  .fur-closeup-row-name {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1F1D24;
+  }
+  .fur-closeup-row-id {
+    font-size: 11.5px;
+    color: #6B6573;
+    line-height: 1.45;
+  }
+  .fur-closeup-cell {
+    display: flex;
+    justify-content: center;
+  }
+  .fur-closeup-cell canvas {
+    border-radius: 14px;
+    background: radial-gradient(circle at 50% 58%, #FCFBF8 0%, #EFEAE0 100%);
+    display: block;
+  }
+
   /* 2D → 360° 拼版 */
   .seam-layout {
     display: flex;
@@ -528,7 +577,7 @@ const HARNESS_HTML = `<!doctype html>
       root.innerHTML = "";
       const board = document.createElement("div");
       board.className = "board";
-      board.innerHTML = '<div class="board-head"><h1 class="board-title">v1.1 5 款毛長與質感對照（短毛 vs 毛茸茸 vs 蓬鬆長毛 vs 星塵粉 vs 毛線織）</h1><span class="board-sub">真外輪廓剪影毛簇包入純白刀模：一眼區分光滑短毛、澎澎絨毛與布偶大圍脖長毛尾</span></div>';
+      board.innerHTML = '<div class="board-head"><h1 class="board-title">v1.1.1 5 款毛長與質感對照（短毛 vs 新毛茸茸 vs 新蓬鬆長毛 vs 星塵粉 vs 毛線織）</h1><span class="board-sub">順毛方向尖瓣毛撇＋羊毛氈柔絲＋嘴吻前緣零腫瘤：一眼分明光滑短毛、軟萌毛茸茸與優雅布偶大長毛</span></div>';
 
       const rows = [
         { title: "① 3/4 正側臉（45°）— 檢視臉頰絨毛、耳尖聰明毛、胸口圍脖與整體蓬鬆輪廓", yaw: Math.PI * 0.32 },
@@ -587,6 +636,80 @@ const HARNESS_HTML = `<!doctype html>
         board.appendChild(band);
       }
 
+      root.appendChild(board);
+    };
+
+    // 09: 200% 四角度大特寫毛流驗收矩陣（柔順短毛｜新毛茸茸｜新蓬鬆長毛 × 正面 90°｜3/4 側 45°｜正側面 0°｜背面 -90°）
+    window.renderFurCloseup4Angles = () => {
+      root.innerHTML = "";
+      const board = document.createElement("div");
+      board.className = "board";
+      board.innerHTML = '<div class="board-head"><h1 class="board-title">v1.1.1 毛流美學 200% 四角度大特寫驗收（0 圓腫瘤 · 嘴吻乾淨 · 順毛尖瓣毛撇）</h1><span class="board-sub">3 排（柔順短毛／新毛茸茸／新蓬鬆長毛）× 4 角度（正面 90°／3/4 側 45°／正側面 0°／背面 -90°），每格 240×240 高清放大檢視</span></div>';
+
+      const matrix = document.createElement("div");
+      matrix.className = "fur-closeup-matrix";
+
+      const cols = [
+        { title: "正面 90°", yaw: Math.PI * 0.5, cxRatio: 0.5 },
+        { title: "3/4 側 45°", yaw: Math.PI * 0.25, cxRatio: 0.52 },
+        { title: "正側面 0°", yaw: 0, cxRatio: 0.54 },
+        { title: "背面 -90°", yaw: -Math.PI * 0.5, cxRatio: 0.5 },
+      ];
+
+      const rows = [
+        { id: "short_fur", label: "柔順短毛", note: "基準對照組：俐落圓潤光滑外輪廓" },
+        { id: "fluffy", label: "新毛茸茸", note: "順毛尖瓣腮毛＋可愛小呆毛＋羊毛氈微毛邊＋毛球羽尾" },
+        { id: "long_fur", label: "新蓬鬆長毛", note: "布偶垂墜圍脖＋耳尖聰明毛＋長頰毛＋1.58× 羽毛大掃把尾" },
+      ];
+
+      const headRow = document.createElement("div");
+      headRow.className = "fur-closeup-head";
+      headRow.appendChild(document.createElement("div"));
+      for (const col of cols) {
+        const hEl = document.createElement("div");
+        hEl.className = "fur-closeup-col-hdr";
+        hEl.textContent = col.title;
+        headRow.appendChild(hEl);
+      }
+      matrix.appendChild(headRow);
+
+      for (const rowDef of rows) {
+        const mat = MATERIAL_LIST.find((m) => m.id === rowDef.id);
+        const row = document.createElement("div");
+        row.className = "fur-closeup-row";
+
+        const lbl = document.createElement("div");
+        lbl.className = "fur-closeup-row-label";
+        lbl.innerHTML =
+          '<span class="fur-closeup-row-name">' + rowDef.label + '</span>' +
+          '<span class="fur-closeup-row-id">' + mat.id + " · " + Math.round(mat.defaultStrength * 100) + "%<br>" + rowDef.note + "</span>";
+        row.appendChild(lbl);
+
+        for (const col of cols) {
+          const cell = document.createElement("div");
+          cell.className = "fur-closeup-cell";
+          const { canvas, ctx, w, h } = createHiDpiCanvas(240, 240);
+          const proj = projectPose("idle", 0.2, col.yaw, w * col.cxRatio, h * 0.81, 2.34, 1, 1, 0, "munchkin");
+          drawCosmicCat(ctx, proj, {
+            appearance: {
+              coat: "jerry_blue",
+              bodyType: "munchkin",
+              material: mat.id,
+              materialStrength: mat.defaultStrength,
+              earStyle: "classic",
+              faceStyle: "star",
+              accessory: "none",
+              paintEnabled: false,
+            },
+            time: 1.4,
+          });
+          cell.appendChild(canvas);
+          row.appendChild(cell);
+        }
+        matrix.appendChild(row);
+      }
+
+      board.appendChild(matrix);
       root.appendChild(board);
     };
 
@@ -818,24 +941,27 @@ async function run() {
       meetingTest: {},
     };
 
-    // === 01, 02, 08: Harness 高清展板 ===
+    // === 01, 02, 08, 09: Harness 高清展板 ===
+    const onlyFur = process.env.QA_ONLY_FUR === "1";
     {
       const ctx = await browser.newContext({ viewport: { width: 1360, height: 1120 }, deviceScaleFactor: 2 });
       const page = await ctx.newPage();
       attachStrictMonitors(page, "harness-v11", metrics);
       await page.goto(`${baseUrl}/__qa__/harness.html`, { waitUntil: "networkidle" });
 
-      // 01: 8 花色柔和胸腹毛展板
-      await page.evaluate(() => window.renderCoatsCleanBelly());
-      await page.waitForTimeout(120);
-      await saveShot(page.locator("#root .board"), "01_v11_8_coats_clean_belly.png");
-      console.log("Captured 01_v11_8_coats_clean_belly.png");
+      if (!onlyFur) {
+        // 01: 8 花色柔和胸腹毛展板
+        await page.evaluate(() => window.renderCoatsCleanBelly());
+        await page.waitForTimeout(120);
+        await saveShot(page.locator("#root .board"), "01_v11_8_coats_clean_belly.png");
+        console.log("Captured 01_v11_8_coats_clean_belly.png");
 
-      // 02: 6 眼型 × 3 角度 + 2 表情魔鬼對照表
-      await page.evaluate(() => window.renderSixEyesMatrix());
-      await page.waitForTimeout(140);
-      await saveShot(page.locator("#root .board"), "02_v11_6_eyes_angle_balance.png");
-      console.log("Captured 02_v11_6_eyes_angle_balance.png");
+        // 02: 6 眼型 × 3 角度 + 2 表情魔鬼對照表
+        await page.evaluate(() => window.renderSixEyesMatrix());
+        await page.waitForTimeout(140);
+        await saveShot(page.locator("#root .board"), "02_v11_6_eyes_angle_balance.png");
+        console.log("Captured 02_v11_6_eyes_angle_balance.png");
+      }
 
       // 08: 5 種毛長／質感雙排對照
       await page.evaluate(() => window.renderFurLengthsCompare());
@@ -843,7 +969,18 @@ async function run() {
       await saveShot(page.locator("#root .board"), "08_v11_fur_lengths_compare.png");
       console.log("Captured 08_v11_fur_lengths_compare.png");
 
+      // 09: 200% 四角度大特寫毛流驗收矩陣
+      await page.evaluate(() => window.renderFurCloseup4Angles());
+      await page.waitForTimeout(150);
+      await saveShot(page.locator("#root .board"), "09_v11_fur_closeup_4angles.png");
+      console.log("Captured 09_v11_fur_closeup_4angles.png");
+
       await ctx.close();
+    }
+
+    if (onlyFur) {
+      console.log("QA_ONLY_FUR=1 completed 08 + 09 captures!");
+      return;
     }
 
     // === 04, 05, 03: 新版塗裝工作室（1280×800 造型搭配／自由塗色含色輪浮層／2D 塗色本→360° 實拍） ===
