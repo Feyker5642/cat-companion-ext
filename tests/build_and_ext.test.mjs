@@ -192,6 +192,10 @@ await test("dist/extension 與 dist/web 全部 HTML/CSS/JS 零 inline script、�
         assert.equal(externalTagAttr.test(text), false, `${rel} 含外部 HTTP 資源`);
         assert.equal(inlineHandler.test(text), false, `${rel} 含違規 inline 事件屬性`);
         assert.equal(inlineScriptRe.test(text), false, `${rel} 含違規 inline <script>`);
+        // 擴充套件目錄嚴守 0 外部網域連結（連 <a href="http..."> 皆禁止）
+        if (dir === DIST_EXT) {
+          assert.equal(/https?:\/\//i.test(text), false, `${rel} 擴充目錄禁止任何外部 URL`);
+        }
       }
       if (ext === ".css") {
         assert.equal(/url\(\s*["']?https?:\/\//i.test(text), false, `${rel} CSS 含外部 HTTP URL`);
@@ -209,16 +213,28 @@ await test("dist/extension 與 dist/web 全部 HTML/CSS/JS 零 inline script、�
 
 console.log("\n=== [3] 免安裝網頁試玩版與 ZIP 商店包實測解壓 ===");
 
-await test("dist/web/index.html 與所有引用資源完整存在", () => {
-  const indexPath = path.join(DIST_WEB, "index.html");
-  assert.ok(fs.existsSync(indexPath), "缺少 dist/web/index.html");
-  const html = fs.readFileSync(indexPath, "utf8");
-  const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(refs.length >= 4, "index.html 應引用 favicon、CSS 與 app.js");
-  for (const ref of refs) {
-    assert.equal(ref.startsWith("http"), false, `dist/web 禁止外部資源：${ref}`);
-    assert.ok(fs.existsSync(path.join(DIST_WEB, ref)), `dist/web 缺少引用檔：${ref}`);
+await test("dist/web/index.html、privacy.html 與下載 ZIP 資源完整存在且零外部資源載入", () => {
+  for (const pageName of ["index.html", "privacy.html"]) {
+    const pagePath = path.join(DIST_WEB, pageName);
+    assert.ok(fs.existsSync(pagePath), `缺少 dist/web/${pageName}`);
+    const html = fs.readFileSync(pagePath, "utf8");
+    // 1) 資源載入標籤（link / script / img）嚴禁外部 HTTP(S) 並須對應本機存在檔案
+    const assetRefs = [...html.matchAll(/<(?:link|script|img)\b[^>]*(?:href|src)="([^"]+)"/gi)].map((m) => m[1]);
+    assert.ok(assetRefs.length >= 2, `${pageName} 應引用 favicon 與 CSS/JS`);
+    for (const ref of assetRefs) {
+      assert.equal(/^https?:\/\//i.test(ref), false, `dist/web/${pageName} 禁止外部資源：${ref}`);
+      assert.ok(fs.existsSync(path.join(DIST_WEB, ref)), `dist/web/${pageName} 缺少引用檔：${ref}`);
+    }
+    // 2) 本機相對超連結（如 ./privacy.html、./downloads/*.zip）皆須存在於 dist/web/
+    const linkRefs = [...html.matchAll(/<a\b[^>]*href="([^"]+)"/gi)].map((m) => m[1]);
+    for (const ref of linkRefs) {
+      if (/^https?:\/\//i.test(ref) || ref.startsWith("#")) continue;
+      assert.ok(fs.existsSync(path.join(DIST_WEB, ref)), `dist/web/${pageName} 缺少站內連結目標：${ref}`);
+    }
   }
+  const webZip = path.join(DIST_WEB, "downloads", "cat-companion-ext-v1.1.0.zip");
+  assert.ok(fs.existsSync(webZip), "缺少 dist/web/downloads/cat-companion-ext-v1.1.0.zip");
+  assert.ok(fs.readFileSync(webZip).equals(fs.readFileSync(ZIP_PATH)), "網頁下載 ZIP 與 dist 主 ZIP 位元不一致");
 });
 
 await test("dist/cat-companion-ext-v1.1.0.zip 可無損解壓、根目錄即 manifest.json 且與 dist/extension 100% 位元一致", () => {

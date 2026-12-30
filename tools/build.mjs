@@ -415,6 +415,7 @@ function main() {
 
   // 3. 打包免安裝網頁試玩版（可直接部署 GitHub Pages）
   copyStatic("src/web/index.html", path.join(DIST_WEB, "index.html"));
+  copyStatic("src/web/privacy.html", path.join(DIST_WEB, "privacy.html"));
   copyStatic("src/web/web.css", path.join(DIST_WEB, "web.css"));
   copyStatic("src/studio/studio.css", path.join(DIST_WEB, "studio.css"));
   fs.copyFileSync(path.join(DIST_EXT, "icons", "icon-128.png"), path.join(DIST_WEB, "favicon.png"));
@@ -422,9 +423,13 @@ function main() {
   const webBundle = bundleEntryToIife("src/web/webApp.js", path.join(DIST_WEB, "app.js"));
   console.log(`Web bundle: ${toPosixRel(webBundle.outAbs)} (${webBundle.modules} modules, ${(webBundle.bytes / 1024).toFixed(1)} KB)`);
 
-  // 4. 封裝商店上架標準 ZIP 並輸出 SHA-256
+  // 4. 封裝商店上架標準 ZIP，同步複製進網頁下載區並輸出 SHA-256
   const zipInfo = writeStandardZip(DIST_EXT, ZIP_OUT);
+  const webZipOut = path.join(DIST_WEB, "downloads", path.basename(ZIP_OUT));
+  fs.mkdirSync(path.dirname(webZipOut), { recursive: true });
+  fs.copyFileSync(ZIP_OUT, webZipOut);
   console.log(`ZIP package: ${toPosixRel(ZIP_OUT)} (${zipInfo.fileCount} files, ${(zipInfo.bytes / 1024).toFixed(1)} KB)`);
+  console.log(`Web download: ${toPosixRel(webZipOut)} (${(zipInfo.bytes / 1024).toFixed(1)} KB)`);
   console.log(`SHA-256: ${zipInfo.sha256}`);
   console.log("=== Build complete ===");
 }
